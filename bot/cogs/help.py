@@ -145,6 +145,17 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
     )
 
     embed.add_field(
+        name="📌 Tes lectures",
+        value=(
+            "`/marque_page` — retenir où tu t'es arrêté dans une série\n"
+            "`/mes_lectures` — ce qu'il te reste à lire, avec le lien du "
+            "chapitre suivant\n"
+            "`/marque_page_retirer` — oublier une série"
+        ),
+        inline=False,
+    )
+
+    embed.add_field(
         name="📚 Le catalogue",
         value=(
             "`/catalogue` — toutes les séries\n"

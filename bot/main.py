@@ -42,6 +42,7 @@ COGS = [
     "bot.cogs.sitesync",      # planning · atelier · catalogue · auto-publication
     "bot.cogs.releases",      # /release manuel + historique
     "bot.cogs.atelier",       # depot des pages RAW (embed + boutons)
+    "bot.cogs.lectures",      # marque-pages des lecteurs
     # ─── Accueil ───
     "bot.cogs.welcome",
     "bot.cogs.alerts",        # panneau de rôles par série
