@@ -66,6 +66,7 @@ est ignoré, et toute commande lancée depuis un autre serveur est refusée.
 | `/marque_page <série> [chapitre]` | retenir où tu t'es arrêté (sans chapitre : le dernier sorti) |
 | `/mes_lectures` | ce qu'il te reste à lire, série par série, avec le lien du chapitre suivant |
 | `/marque_page_retirer <série>` | oublier une série |
+| `/mp_sorties oui\|non` | un MP quand un chapitre sort dans une série où tu as un marque-page (sur demande seulement) |
 | `/site` | tous les liens utiles |
 | `/postuler` | rejoindre la team scantrad |
 | `/aide` | la liste des commandes |
@@ -245,6 +246,7 @@ bot/
     ├── releases.py    /release manuel + historique
     ├── lectures.py    marque-pages des lecteurs
     ├── recap.py       récap des sorties, le dimanche
+    ├── mp_sorties.py  MP de sortie, pour ceux qui le demandent
     ├── alerts.py      panneau des rôles de séries
     ├── content.py     pages de référence (bienvenue, règles, FAQ, lexique…)
     ├── welcome.py     accueil des nouveaux

@@ -5,11 +5,16 @@ Chaque dimanche à 18 h (heure de Paris), un message dans #nouveaux-chapitres
 reprend les chapitres sortis depuis le récap précédent, série par série, avec
 un lien vers chacun. Pour ceux qui ont raté une annonce. Aucun ping.
 
-D'où viennent les sorties : du site. Toutes les 30 min, le cog relit la liste
+D'où viennent les sorties : du site. Toutes les 15 min, le cog relit la liste
 des chapitres (déjà chargée par SiteSync, aucune requête en plus) et note
 l'heure à laquelle chaque nouveau chapitre apparaît. Deux chapitres mis en
 ligne d'un coup comptent bien pour deux, alors que l'annonce automatique ne
 publie que le dernier.
+
+Chaque fois qu'il en note, il le dit au reste du bot : événement
+`nouveaux_chapitres` ([(série, numéro), …], données du site). Les MP de
+sortie (cog mp_sorties) s'en servent. C'est pourquoi ce journal tourne même
+si RECAP_ENABLED est à False : ce réglage ne coupe que le message du dimanche.
 
 Au tout premier passage, le cog mémorise le catalogue sans rien noter, et
 reprend les sorties des 7 derniers jours dans l'historique de /sorties : le
@@ -211,8 +216,8 @@ class Recap(commands.Cog):
         })
 
     async def cog_load(self):
-        if RECAP_ENABLED:
-            self.tour.start()
+        # Toujours lancé : le journal sert aussi aux MP de sortie.
+        self.tour.start()
 
     async def cog_unload(self):
         self.tour.cancel()
@@ -246,8 +251,11 @@ class Recap(commands.Cog):
                 entrees.append({"serie": sid, "num": num, "ts": int(item.get("ts", 0))})
         return entrees
 
-    def noter(self, data, maintenant_ts: int = None) -> int:
-        """Note les chapitres apparus sur le site. Retourne combien."""
+    def noter(self, data, maintenant_ts: int = None) -> list:
+        """Note les chapitres apparus sur le site et les annonce au reste du bot.
+
+        Retourne la liste [(série, numéro), …], du plus ancien au plus récent.
+        """
         maintenant_ts = int(maintenant_ts or time.time())
         vus = self._store.get("vus") or {}
         nouveaux = nouveaux_chapitres(vus, data)
@@ -272,7 +280,9 @@ class Recap(commands.Cog):
         self._store.save()
         if nouveaux:
             log.info("%d chapitre(s) noté(s) pour le récap.", len(nouveaux))
-        return len(nouveaux)
+            # → on_nouveaux_chapitres(nouveaux, data) dans les autres cogs
+            self.bot.dispatch("nouveaux_chapitres", list(nouveaux), data)
+        return nouveaux
 
     def fenetre(self, maintenant: datetime.datetime):
         """(début, fin) de la période que couvre le récap."""
@@ -331,20 +341,20 @@ class Recap(commands.Cog):
             return
         maintenant = maintenant or heure_de_paris()
         self.noter(data, int(maintenant.timestamp()))
-        if not self.doit_publier(maintenant):
+        if not RECAP_ENABLED or not self.doit_publier(maintenant):
             return
         guild = self.bot.get_guild(GUILD_ID)
         if guild is None:
             return
         salon = await self.publier(guild, data, maintenant)
-        # Rien à annoncer compte aussi : on ne retente pas toutes les 30 min.
+        # Rien à annoncer compte aussi : on ne retente pas à chaque tour.
         self._marquer(maintenant)
         if salon is None:
             log.info("Récap du dimanche : aucune sortie cette semaine, rien posté.")
         else:
             log.info("Récap du dimanche posté dans #%s.", salon)
 
-    @tasks.loop(minutes=30)
+    @tasks.loop(minutes=15)
     @protege("récap du dimanche")
     async def tour(self):
         await self.passage()

@@ -177,7 +177,8 @@ class Lectures(commands.Cog):
         couverture = data.cover_url(series)
         if couverture:
             embed.set_thumbnail(url=couverture)
-        embed.set_footer(text="/mes_lectures pour voir toutes tes séries")
+        embed.set_footer(text="/mes_lectures : toutes tes séries · "
+                              "/mp_sorties : un MP à chaque sortie")
 
         vue = discord.ui.View()
         if reste:
@@ -236,7 +237,8 @@ class Lectures(commands.Cog):
             description=entete + "\n\n" + "\n".join(textes),
             color=COLOR_NEUTRAL,
         )
-        embed.set_footer(text="Un chapitre lu ? /marque_page pour avancer ton marque-page")
+        embed.set_footer(text="Un chapitre lu ? /marque_page pour avancer ton marque-page "
+                              "· /mp_sorties pour être prévenu en MP")
 
         vue = discord.ui.View()
         for _, _, _, bouton in lignes:

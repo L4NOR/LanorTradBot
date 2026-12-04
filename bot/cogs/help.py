@@ -152,7 +152,8 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
             "`/marque_page` — retenir où tu t'es arrêté dans une série\n"
             "`/mes_lectures` — ce qu'il te reste à lire, avec le lien du "
             "chapitre suivant\n"
-            "`/marque_page_retirer` — oublier une série"
+            "`/marque_page_retirer` — oublier une série\n"
+            "`/mp_sorties` — un MP quand un chapitre sort dans tes séries"
         ),
         inline=False,
     )

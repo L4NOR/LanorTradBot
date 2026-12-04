@@ -53,6 +53,9 @@ jobs:
       - name: Récap du dimanche
         run: python -m tests.test_recap
 
+      - name: MP de sortie
+        run: python -m tests.test_mp_sorties
+
   deploy:
     name: SSH deploy + pm2 restart
     needs: tests

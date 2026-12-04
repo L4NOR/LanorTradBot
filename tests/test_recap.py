@@ -94,7 +94,10 @@ class FauxRelease:
 
 def faux_bot(sync, release, serveur):
     cogs = {"SiteSync": sync, "Release": release}
-    return SimpleNamespace(get_cog=cogs.get, get_guild=lambda _id: serveur)
+    evenements = []
+    return SimpleNamespace(get_cog=cogs.get, get_guild=lambda _id: serveur,
+                           dispatch=lambda nom, *args: evenements.append((nom, args)),
+                           evenements=evenements)
 
 
 class Reponse:
@@ -147,28 +150,33 @@ async def scenarios(dossier):
 
     # Premier passage (vendredi) : rien de « nouveau », mais la semaine est reprise
     vendredi = DIMANCHE - 2 * JOUR
-    r["init_silencieux"] = (cog.noter(site(), ts(vendredi)) == 0
+    r["init_silencieux"] = (cog.noter(site(), ts(vendredi)) == []
                             and cog._store.get("initialise") is True
-                            and cog._store["vus"]["Tougen Anki"] == ["247", "248", "249"])
+                            and cog._store["vus"]["Tougen Anki"] == ["247", "248", "249"]
+                            and cog.bot.evenements == [])
     r["reprise"] = cog._store["journal"] == [
         {"serie": "Tougen Anki", "num": "249", "ts": ts(DIMANCHE - 3 * JOUR)}]
-    r["rien_de_neuf"] = cog.noter(site(), ts(vendredi) + 1800) == 0
+    r["rien_de_neuf"] = cog.noter(site(), ts(vendredi) + 1800) == []
 
     # Samedi : deux Tougen d'un coup et un bonus Catenaccio
     samedi = DIMANCHE - JOUR
     site2 = dict(tougen=("251", "250", "249", "248", "247"), cat=("59.5", "59", "58.5", "58"))
-    r["deux_d_un_coup"] = cog.noter(site(**site2), ts(samedi)) == 3
+    donnees2 = site(**site2)
+    r["deux_d_un_coup"] = len(cog.noter(donnees2, ts(samedi))) == 3
     r["ordre_journal"] = [(e["serie"], e["num"]) for e in cog._store["journal"]] == [
         ("Tougen Anki", "249"), ("Tougen Anki", "250"), ("Tougen Anki", "251"),
         ("Catenaccio", "59.5")]
+    r["evenement"] = cog.bot.evenements == [("nouveaux_chapitres", (
+        [("Tougen Anki", "250"), ("Tougen Anki", "251"), ("Catenaccio", "59.5")],
+        donnees2))]
 
     # Le site perd Catenaccio le temps d'une lecture : rien ne « ressort »
     cog.noter(site(**site2, avec_cat=False), ts(samedi) + 1800)
-    r["trou_sans_doublon"] = cog.noter(site(**site2), ts(samedi) + 3600) == 0
+    r["trou_sans_doublon"] = cog.noter(site(**site2), ts(samedi) + 3600) == []
 
     # Un oneshot apparaît
     site4 = site(**site2, oneshot=True)
-    r["nouvelle_serie"] = cog.noter(site4, ts(samedi) + 5400) == 1
+    r["nouvelle_serie"] = len(cog.noter(site4, ts(samedi) + 5400)) == 1
 
     # Quand publier
     r["pas_samedi"] = not cog.doit_publier(samedi)
@@ -308,6 +316,7 @@ def main():
         ("rien de neuf : rien de noté", r["rien_de_neuf"]),
         ("deux chapitres d'un coup comptent pour deux", r["deux_d_un_coup"]),
         ("journal du plus ancien au plus récent, bonus compris", r["ordre_journal"]),
+        ("les nouveautés sont annoncées au reste du bot (MP)", r["evenement"]),
         ("série absente une fois : rien ne ressort", r["trou_sans_doublon"]),
         ("nouvelle série : ses chapitres sont notés", r["nouvelle_serie"]),
         ("pas de récap le samedi", r["pas_samedi"]),

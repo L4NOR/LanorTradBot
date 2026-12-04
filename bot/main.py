@@ -44,6 +44,7 @@ COGS = [
     "bot.cogs.atelier",       # depot des pages RAW (embed + boutons)
     "bot.cogs.lectures",      # marque-pages des lecteurs
     "bot.cogs.recap",         # récap des sorties, le dimanche
+    "bot.cogs.mp_sorties",    # MP de sortie, pour ceux qui le demandent
     # ─── Accueil ───
     "bot.cogs.welcome",
     "bot.cogs.alerts",        # panneau de rôles par série
