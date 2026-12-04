@@ -19,6 +19,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from bot.incidents import protege
 from bot.config import (
     GUILD_ID, CHANNELS,
     COLOR_SUCCESS, COLOR_ERROR, COLOR_NEUTRAL, COLOR_WARNING,
@@ -224,6 +225,7 @@ class Logs(commands.Cog):
 
     # ─── Entretien du cache ───
     @tasks.loop(hours=24)
+    @protege("purge du cache des messages")
     async def purge_cache(self):
         if not self.cache:
             return

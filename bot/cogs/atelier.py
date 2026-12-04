@@ -115,6 +115,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from bot.incidents import protege
 from bot import site as sitelib
 from bot import siteexport
 from bot import stock as stocklib
@@ -2273,6 +2274,7 @@ class Atelier(commands.Cog):
     # un rappel dans le salon. Aucun nom n'est cité en public.
 
     @tasks.loop(hours=ATELIER_RELANCE_INTERVALLE)
+    @protege("relances de l'atelier")
     async def relance(self):
         if not ATELIER_RELANCE:
             return

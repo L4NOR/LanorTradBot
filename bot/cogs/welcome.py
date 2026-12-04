@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 import discord
 from discord.ext import commands, tasks
 
+from bot.incidents import protege
 from bot.config import (
     CHANNELS, ROLES, BASE_ROLES, COLOR_NEUTRAL, GUILD_ID, IS_INFO_SERVER, SITE,
     WELCOME_PING_CHANNELS, WELCOME_PING_DELETE_AFTER,
@@ -149,6 +150,7 @@ class Welcome(commands.Cog):
     # a fait son temps — les pings postés avant un redémarrage, ou avant
     # que ce ménage existe, partent donc aussi.
     @tasks.loop(minutes=10)
+    @protege("ménage des arrivées")
     async def menage(self):
         guild = self.bot.get_guild(GUILD_ID)
         if guild is None:

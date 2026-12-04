@@ -280,12 +280,30 @@ mentions de salons se recalculent toutes seules.
 ## Tests
 
 ```bash
-python -m tests.test_site
+python -m tests.test_chargement   # chaque cog se charge, sans connexion
+python -m tests.test_site         # le parseur des fichiers JS du site
+python -m tests.test_aide         # /aide liste toutes les commandes
+python -m tests.test_incidents    # erreurs signalées, données sauvegardées
 ```
 
-Vérifie hors-ligne que le parseur avale bien les fichiers JS du site : clés
-sans guillemets, virgules traînantes, commentaires, format compact des
-chapitres.
+Tout tourne hors-ligne. Le parseur du site doit avaler les clés sans
+guillemets, les virgules traînantes, les commentaires et le format compact
+des chapitres. `/aide` doit lister chaque commande déclarée dans `bot/cogs/`.
+
+Ces tests tournent aussi sur GitHub, à chaque pull request vers `main` et
+avant chaque déploiement : si l'un d'eux échoue, rien n'est déployé.
+
+## Quand quelque chose plante
+
+Une erreur imprévue (commande, bouton, formulaire, boucle automatique) est
+posée dans `#bot-logs`, une fois par heure au plus pour la même erreur, avec
+la fin de la trace. La trace complète reste dans `pm2 logs LanorTradBot`.
+Une boucle qui plante repart toute seule au tour suivant.
+
+La sauvegarde hebdomadaire joint les données du bot (`data/*.json` : fiches
+de l'atelier, stock, avertissements, tickets, candidatures, historique des
+sorties). Pour les restaurer : arrêter le bot, dézipper l'archive dans
+`data/`, relancer.
 
 ---
 

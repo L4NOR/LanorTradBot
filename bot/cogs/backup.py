@@ -13,7 +13,11 @@ fichier JSON horodaté. Sert à :
   /backup obtenir — renvoie le fichier JSON d'une sauvegarde
   /backup diff    — compare le serveur à la dernière sauvegarde
 
-Une sauvegarde automatique est faite chaque semaine.
+Une sauvegarde automatique est faite chaque semaine. Elle joint aussi les
+données du bot (`data/*.json` : fiches de l'atelier, stock, avertissements,
+tickets, candidatures, historique des sorties), qui sinon n'existent que sur
+le disque du VPS. Pour les restaurer : arrêter le bot, dézipper l'archive
+dans `data/`, relancer.
 ⚠️ La restauration n'est PAS automatique (trop destructif) : le JSON sert de
 référence, et `reset_rebuild.py` reste l'outil de reconstruction.
 """
@@ -23,11 +27,13 @@ import json
 import logging
 import os
 import time
+import zipfile
 
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from bot.incidents import protege
 from bot.config import (
     GUILD_ID, CHANNELS, COLOR_NEUTRAL, COLOR_SUCCESS, BACKUP_KEEP,
     BACKUP_CHANNEL_ID, BACKUP_MIN_DAYS,
@@ -41,6 +47,10 @@ GUILD = discord.Object(id=GUILD_ID) if GUILD_ID else None
 
 BACKUP_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "backups")
+DATA_DIR = os.path.dirname(BACKUP_DIR)
+
+# Au-delà, Discord refuse la pièce jointe : l'archive reste alors sur le VPS.
+ARCHIVE_MAX = 9 * 1000 * 1000
 
 
 def _overwrites(channel) -> dict:
@@ -126,6 +136,50 @@ def _files():
     return sorted(glob.glob(os.path.join(BACKUP_DIR, "backup-*.json")), reverse=True)
 
 
+def archive_donnees():
+    """Zippe les fichiers d'état du bot (`data/*.json`) dans `data/backups/`.
+
+    Rend le chemin de l'archive, ou None s'il n'y a rien à sauver. Le cache
+    des messages (`messages.db`) n'y est pas : c'est un cache, et il contient
+    le texte des messages des membres.
+    """
+    fichiers = sorted(glob.glob(os.path.join(DATA_DIR, "*.json")))
+    if not fichiers:
+        return None
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(BACKUP_DIR, f"donnees-{stamp}.zip")
+    # Chaque fichier est remplacé d'un bloc par JSONStore (os.replace) :
+    # on lit donc toujours une version complète, jamais une écriture à moitié.
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for fichier in fichiers:
+            archive.write(fichier, arcname=os.path.basename(fichier))
+
+    anciennes = sorted(glob.glob(os.path.join(BACKUP_DIR, "donnees-*.zip")),
+                       reverse=True)
+    for old in anciennes[BACKUP_KEEP:]:
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    log.info("Archive des données créée : %s (%d fichiers)", path, len(fichiers))
+    return path
+
+
+def pieces_jointes(*chemins) -> list:
+    """Les fichiers à joindre au message, sans ceux trop lourds pour Discord."""
+    fichiers = []
+    for chemin in chemins:
+        if not chemin:
+            continue
+        if os.path.getsize(chemin) > ARCHIVE_MAX:
+            log.warning("%s dépasse la limite de Discord : gardé sur le VPS seulement.",
+                        os.path.basename(chemin))
+            continue
+        fichiers.append(discord.File(chemin))
+    return fichiers
+
+
 class Backup(commands.Cog):
     """Sauvegardes de la structure du serveur."""
 
@@ -174,6 +228,7 @@ class Backup(commands.Cog):
         return None
 
     @tasks.loop(hours=168)
+    @protege("sauvegarde hebdo")
     async def weekly_backup(self):
         # discord.py relance la boucle dès le démarrage : on vérifie
         # nous-mêmes qu'une semaine est bien passée.
@@ -182,6 +237,12 @@ class Backup(commands.Cog):
             log.info("Sauvegarde auto ignorée : la dernière date de %.1f jour(s).",
                      depuis / 86400)
             return
+
+        try:
+            donnees = archive_donnees()
+        except OSError as e:
+            log.error("Archive des données KO : %s", e)
+            donnees = None
 
         for guild in self.bot.guilds:
             try:
@@ -193,11 +254,13 @@ class Backup(commands.Cog):
             if channel:
                 try:
                     await channel.send(
-                        "💾 Sauvegarde hebdomadaire de la structure du serveur.",
-                        file=discord.File(path),
+                        "💾 Sauvegarde hebdomadaire : la structure du serveur"
+                        + (", et les données du bot (fiches de l'atelier, "
+                           "avertissements, tickets…)." if donnees else "."),
+                        files=pieces_jointes(path, donnees),
                     )
-                except discord.HTTPException:
-                    pass
+                except discord.HTTPException as e:
+                    log.error("Envoi de la sauvegarde hebdo KO : %s", e)
 
         self._store["derniere_auto"] = time.time()
         self._store.save()
@@ -219,6 +282,7 @@ class Backup(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             path = self.create(interaction.guild, tag=f"manuel ({interaction.user})")
+            donnees = archive_donnees()
         except OSError as e:
             await interaction.followup.send(f"❌ Écriture impossible : {e}", ephemeral=True)
             return
@@ -233,10 +297,13 @@ class Backup(commands.Cog):
                 f"**{len(data['channels'])}** salons · "
                 f"**{len(data['emojis'])}** emojis\n\n"
                 f"Fichier : `{os.path.basename(path)}`"
+                + (f"\nDonnées du bot : `{os.path.basename(donnees)}`"
+                   if donnees else "")
             ),
             color=COLOR_SUCCESS,
         )
-        await interaction.followup.send(embed=embed, file=discord.File(path), ephemeral=True)
+        await interaction.followup.send(
+            embed=embed, files=pieces_jointes(path, donnees), ephemeral=True)
 
     @backup.command(name="liste", description="Liste les sauvegardes disponibles")
     async def liste(self, interaction: discord.Interaction):
