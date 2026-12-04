@@ -24,6 +24,7 @@ import logging
 import discord
 from discord.ext import commands, tasks
 
+from bot.incidents import protege
 from bot import site as sitelib
 from bot.config import (
     GUILD_ID, MANGAS, SITE_URL, PRESENCE_ENABLED, PRESENCE_INTERVALLE,
@@ -129,6 +130,7 @@ class Presence(commands.Cog):
     # Rotation
     # ─────────────────────────────────────────────
     @tasks.loop(minutes=PRESENCE_INTERVALLE)
+    @protege("statut du bot")
     async def rotation(self):
         try:
             phrases = self._phrases()

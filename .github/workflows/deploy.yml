@@ -1,15 +1,57 @@
 name: Deploy to VPS
 
-# Déclenche le déploiement à chaque push sur main, OU à la demande depuis
-# l'onglet "Actions" du repo (workflow_dispatch).
+# Les tests tournent sur chaque pull request vers main et avant chaque
+# déploiement. Le déploiement ne part que si les tests passent : un push sur
+# main qui casse un test ne touche pas au bot en production.
+# Déploiement : à chaque push sur main, OU à la demande depuis l'onglet
+# "Actions" du repo (workflow_dispatch).
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
 jobs:
+  tests:
+    name: Tests hors-ligne
+    runs-on: ubuntu-latest
+    env:
+      # bot.config exige un token et un serveur au chargement. Rien ne se
+      # connecte pendant les tests : des valeurs factices suffisent.
+      DISCORD_TOKEN: test-hors-ligne
+      LANOR_SERVER: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Dépendances
+        run: pip install -r requirements.txt
+
+      - name: Le code compile
+        run: python -m compileall -q bot tests run_v2.py
+
+      - name: Tous les cogs se chargent
+        run: python -m tests.test_chargement
+
+      - name: Client du site
+        run: python -m tests.test_site
+
+      - name: /aide colle aux commandes
+        run: python -m tests.test_aide
+
+      - name: Erreurs signalées, données sauvegardées
+        run: python -m tests.test_incidents
+
   deploy:
     name: SSH deploy + pm2 restart
+    needs: tests
+    # Une pull request lance les tests, jamais le déploiement.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Deploy via SSH

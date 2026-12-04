@@ -27,6 +27,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from bot.incidents import protege
 from bot import site as sitelib
 from bot.config import (
     GUILD_ID, CHANNELS, MANGAS, SITE_URL, SITE,
@@ -420,6 +421,7 @@ class SiteSync(commands.Cog):
     # Boucle
     # ─────────────────────────────────────────────
     @tasks.loop(minutes=max(5, SITE_SYNC_INTERVAL))
+    @protege("synchro du site")
     async def sync(self):
         if await self.refresh() is None:
             self._failures += 1
