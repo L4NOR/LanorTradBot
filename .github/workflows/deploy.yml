@@ -47,6 +47,9 @@ jobs:
       - name: Erreurs signalées, données sauvegardées
         run: python -m tests.test_incidents
 
+      - name: Marque-pages des lecteurs
+        run: python -m tests.test_lectures
+
   deploy:
     name: SSH deploy + pm2 restart
     needs: tests

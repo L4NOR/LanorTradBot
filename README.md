@@ -63,6 +63,9 @@ est ignoré, et toute commande lancée depuis un autre serveur est refusée.
 | `/catalogue` | toutes les séries |
 | `/serie <nom>` | fiche complète : genres, auteur, note, couverture, étape en cours |
 | `/alertes` | choisir les séries qui te pinguent |
+| `/marque_page <série> [chapitre]` | retenir où tu t'es arrêté (sans chapitre : le dernier sorti) |
+| `/mes_lectures` | ce qu'il te reste à lire, série par série, avec le lien du chapitre suivant |
+| `/marque_page_retirer <série>` | oublier une série |
 | `/site` | tous les liens utiles |
 | `/postuler` | rejoindre la team scantrad |
 | `/aide` | la liste des commandes |
