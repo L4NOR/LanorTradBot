@@ -258,6 +258,12 @@ SITE_INCIDENT_CHANNEL = "incidents"
 
 SITE_STALE_DAYS = 21              # relance hebdo sur les chapitres qui dorment
 
+# ── Le récap du dimanche (cog recap) : les sorties de la semaine ──
+RECAP_ENABLED = True
+RECAP_CHANNEL = "sorties_fr"      # #nouveaux-chapitres · "announcements" = #annonces
+RECAP_JOUR    = 6                 # 0 = lundi … 6 = dimanche
+RECAP_HEURE   = 18                # heure de Paris
+
 # ── Dépôt du site, pour que /atelier_pousser écrive js/data/atelier.js ──
 # Tout se met dans .env, jamais ici : le jeton est un secret.
 #   SITE_REPO=proprietaire/depot

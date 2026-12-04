@@ -70,11 +70,19 @@ est ignoré, et toute commande lancée depuis un autre serveur est refusée.
 | `/postuler` | rejoindre la team scantrad |
 | `/aide` | la liste des commandes |
 
+Et chaque **dimanche à 18 h**, le bot poste dans #nouveaux-chapitres le récap
+des sorties de la semaine, série par série, avec un lien vers chaque chapitre
+(sans ping, et rien si la semaine a été vide). Réglages : `RECAP_*` dans
+`bot/config.py`.
+
 ### Pour l'équipe
 
-`/release` · `/site_sync` · `/annonce` · `/candidatures` · `/clear` · `/lent` ·
-`/verrou` · `/deverrou` · `/timeout` · `/kick` · `/ban` · `/warn` · `/warns` ·
-`/delwarn` · `/clearwarns`
+`/release` · `/site_sync` · `/recap` · `/annonce` · `/candidatures` · `/clear` ·
+`/lent` · `/verrou` · `/deverrou` · `/timeout` · `/kick` · `/ban` · `/warn` ·
+`/warns` · `/delwarn` · `/clearwarns`
+
+`/recap` montre l'aperçu du prochain récap (visible de toi seul) ;
+`/recap publier:True` le poste tout de suite, à la place de celui de dimanche.
 
 ### L'atelier
 
@@ -235,6 +243,8 @@ bot/
 └── cogs/
     ├── sitesync.py    planning · atelier · catalogue · publication auto
     ├── releases.py    /release manuel + historique
+    ├── lectures.py    marque-pages des lecteurs
+    ├── recap.py       récap des sorties, le dimanche
     ├── alerts.py      panneau des rôles de séries
     ├── content.py     pages de référence (bienvenue, règles, FAQ, lexique…)
     ├── welcome.py     accueil des nouveaux

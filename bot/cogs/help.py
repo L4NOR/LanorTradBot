@@ -139,7 +139,9 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
             "`/sorties` — les derniers chapitres publiés\n"
             "`/alertes` — choisir les séries qui te pinguent\n"
             "*et le 🔔 suivi de fabrication, pour voir les "
-            "chapitres avancer entre deux sorties*"
+            "chapitres avancer entre deux sorties*\n"
+            "*Chaque dimanche soir, le récap de toutes les sorties "
+            "de la semaine.*"
         ),
         inline=False,
     )
@@ -226,6 +228,8 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
             value=(
                 "`/release` — publier une sortie à la main\n"
                 "`/site_sync` — forcer la synchro avec le site\n"
+                "`/recap` — aperçu du récap du dimanche (ou le poster "
+                "tout de suite)\n"
                 "`/annonce` — annonce signée, avec ping\n"
                 "`/candidatures` — les candidatures en cours\n"
                 "`/clear` `/lent` `/verrou` `/deverrou`\n"

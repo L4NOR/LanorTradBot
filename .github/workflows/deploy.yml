@@ -50,6 +50,9 @@ jobs:
       - name: Marque-pages des lecteurs
         run: python -m tests.test_lectures
 
+      - name: Récap du dimanche
+        run: python -m tests.test_recap
+
   deploy:
     name: SSH deploy + pm2 restart
     needs: tests
