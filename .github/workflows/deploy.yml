@@ -56,6 +56,9 @@ jobs:
       - name: MP de sortie
         run: python -m tests.test_mp_sorties
 
+      - name: Annonces de sortie
+        run: python -m tests.test_sorties
+
   deploy:
     name: SSH deploy + pm2 restart
     needs: tests

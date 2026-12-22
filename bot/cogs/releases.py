@@ -23,7 +23,7 @@ from bot.config import (
     GUILD_ID, MANGAS, CHANNELS, ROLES,
     COLOR_FR, COLOR_EN, COLOR_NEUTRAL,
     RELEASE_HISTORY_MAX, RELEASE_FORUM_MODE, RELEASE_FORUM_KEY,
-    IS_INFO_SERVER, SITE, manga_url,
+    IS_INFO_SERVER, SITE, bigsolo_url, manga_url,
 )
 from bot.storage import JSONStore
 from bot.embeds import LinkRow
@@ -97,7 +97,8 @@ class Release(commands.Cog):
         tags = [t for t in channel.available_tags if t.name.lower() in wanted]
         return tags[:5]
 
-    def _build_embed(self, manga_info, chapter, is_fr, link, cover, note):
+    def _build_embed(self, manga_info, chapter, is_fr, link, cover, note,
+                     bigsolo=None):
         emoji, name = manga_info["emoji"], manga_info["name"]
         if is_fr:
             title = f"{emoji} {name} — Chapitre {chapter}"
@@ -116,6 +117,8 @@ class Release(commands.Cog):
             )
             color, footer = COLOR_EN, "LanorTrad · EN Translation"
 
+        if bigsolo:
+            description += f"\n📚 **Aussi sur BigSolo** → {bigsolo}"
         if note:
             description += f"\n\n📝 *{note}*"
         if IS_INFO_SERVER:
@@ -155,9 +158,11 @@ class Release(commands.Cog):
             pings.append(f"<@&{manga_role}>")
         pings_str = " ".join(pings)
 
-        embed = self._build_embed(manga_info, chapter, is_fr, link, cover, note)
+        # BigSolo ne publie que la VF : rien à y lire pour une sortie EN.
+        bigsolo = bigsolo_url(manga_key) if is_fr else None
+        embed = self._build_embed(manga_info, chapter, is_fr, link, cover, note, bigsolo)
         read_label = "📖 Lire le chapitre" if is_fr else "📖 Read the chapter"
-        view = LinkRow(link, read_label=read_label)
+        view = LinkRow(link, read_label=read_label, bigsolo_url=bigsolo)
         thread_name = f"💬 {name} · Ch.{chapter}" + ("" if is_fr else " (EN)")
         mentions = discord.AllowedMentions(roles=True)
 

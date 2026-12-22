@@ -29,17 +29,21 @@ def brand_embed(guild=None, *, title=None, description=None,
 
 
 class LinkRow(discord.ui.View):
-    """Rangée de boutons-liens (lecture / site / discord).
+    """Rangée de boutons-liens (lecture / BigSolo / site / discord).
 
     Les boutons de style `link` n'ont pas de custom_id et fonctionnent
     indéfiniment sans persistance : on peut donc créer la vue à la volée.
     """
 
     def __init__(self, read_url: str, *, read_label="📖 Lire le chapitre",
-                 site_url: str = None, invite_url: str = None):
+                 bigsolo_url: str = None, site_url: str = None,
+                 invite_url: str = None):
         super().__init__(timeout=None)
         self.add_item(discord.ui.Button(label=read_label, url=read_url,
                                         style=discord.ButtonStyle.link))
+        if bigsolo_url:
+            self.add_item(discord.ui.Button(label="📚 Lire sur BigSolo", url=bigsolo_url,
+                                            style=discord.ButtonStyle.link))
         site = site_url or SITE_URL
         if site:
             self.add_item(discord.ui.Button(label="🌐 Site", url=site,

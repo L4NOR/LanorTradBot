@@ -88,6 +88,9 @@ SITE = {
     "equipe":    f"{SITE_URL}/equipe",
 }
 
+# L'autre site où lire nos chapitres, proposé dans chaque sortie FR.
+BIGSOLO_URL = "https://bigsolo.org"
+
 DISCORD_INVITE = os.environ.get("DISCORD_INVITE") or None
 
 
@@ -95,17 +98,24 @@ DISCORD_INVITE = os.environ.get("DISCORD_INVITE") or None
 # 📚 CATALOGUE (aligné sur le site)
 # ═══════════════════════════════════════════════════════
 
+# "bigsolo" : l'identifiant de la série sur BigSolo, qui n'est pas toujours
+# celui de notre site. Sans lui, la sortie ne propose que notre lien.
 MANGAS = {
     "tougen-anki":      {"emoji": "🗡️", "name": "Tougen Anki",
-                         "role_key": "ping_tougen", "slug": "tougen-anki"},
+                         "role_key": "ping_tougen", "slug": "tougen-anki",
+                         "bigsolo": "tougen-anki"},
     "ao-no-exorcist":   {"emoji": "🩸", "name": "Ao No Exorcist",
-                         "role_key": "ping_ao", "slug": "ao-no-exorcist"},
+                         "role_key": "ping_ao", "slug": "ao-no-exorcist",
+                         "bigsolo": "blue-exorcist"},
     "tokyo-underworld": {"emoji": "🏙️", "name": "Tokyo Underworld",
-                         "role_key": "ping_tokyo", "slug": "tokyo-underworld"},
+                         "role_key": "ping_tokyo", "slug": "tokyo-underworld",
+                         "bigsolo": "tokyo-underworld"},
     "catenaccio":       {"emoji": "⚽", "name": "Catenaccio",
-                         "role_key": "ping_cat", "slug": "catenaccio"},
+                         "role_key": "ping_cat", "slug": "catenaccio",
+                         "bigsolo": "catenaccio"},
     "satsudou":         {"emoji": "🔪", "name": "Satsudou",
-                         "role_key": "ping_sat", "slug": "satsudou"},
+                         "role_key": "ping_sat", "slug": "satsudou",
+                         "bigsolo": "satsudou"},
     "oneshot":          {"emoji": "📜", "name": "Oneshots",
                          "role_key": "ping_one", "slug": "catalogue"},
 }
@@ -120,6 +130,12 @@ def manga_url(manga_key: str) -> str:
     """Fiche de la série sur le site."""
     slug = MANGAS.get(manga_key, {}).get("slug", "catalogue")
     return SITE["catalogue"] if slug == "catalogue" else f"{SITE_URL}/manga/{slug}"
+
+
+def bigsolo_url(manga_key: str):
+    """Fiche de la série sur BigSolo, ou None si elle n'y est pas."""
+    slug = MANGAS.get(manga_key, {}).get("bigsolo")
+    return f"{BIGSOLO_URL}/manga/{slug}" if slug else None
 
 
 # ═══════════════════════════════════════════════════════

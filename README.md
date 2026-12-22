@@ -71,6 +71,11 @@ est ignoré, et toute commande lancée depuis un autre serveur est refusée.
 | `/postuler` | rejoindre la team scantrad |
 | `/aide` | la liste des commandes |
 
+Chaque sortie FR propose notre lien, puis celui de la série sur
+[BigSolo](https://bigsolo.org). L'identifiant BigSolo de chaque série est la
+clé `bigsolo` de `MANGAS` dans `bot/config.py` ; une série qui n'en a pas
+n'affiche que notre lien.
+
 Et chaque **dimanche à 18 h**, le bot poste dans #nouveaux-chapitres le récap
 des sorties de la semaine, série par série, avec un lien vers chaque chapitre
 (sans ping, et rien si la semaine a été vide). Réglages : `RECAP_*` dans
