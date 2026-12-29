@@ -1,0 +1,165 @@
+"""
+L'avant/après du Q-check
+=========================
+Le bot ne stocke aucune page : elles sont dans le fil du chapitre, et
+Discord les garde même quand le fil est fermé. On va les relire à la
+demande, on les compare, on montre celles qui ont changé.
+
+La première ouverture compare tout le chapitre (quelques secondes) ; le
+résultat est retenu sur la fiche, les suivantes sont immédiates.
+"""
+import asyncio
+import collections
+import logging
+from typing import NamedTuple
+
+import discord
+
+from bot.atelier import pages
+
+log = logging.getLogger("lanortrad.atelier")
+
+# Des pages de manga décodées pèsent lourd : pas plus de deux paires à la
+# fois en mémoire.
+EN_MEME_TEMPS = 2
+IMAGES_GARDEES = 16
+
+
+class Resultat(NamedTuple):
+    changees: list              # [(page avant, page après)]
+    identiques: int             # redéposées telles quelles
+    illisibles: int             # supprimées du fil, ou fichier abîmé
+    seules: list                # corrigées, mais sans version d'avant
+
+
+def rendre(octets_avant, octets_apres, mode) -> tuple:
+    """(image, nombre de corrections, toute la page a changé ?). Bloquant."""
+    # Importé ici : sans Pillow, l'atelier tourne et seul l'avant/après manque.
+    from bot.atelier import image
+    avant, apres = image.ouvrir(octets_avant), image.ouvrir(octets_apres)
+    ecart = image.ecart(avant, apres)
+    if ecart.totale or ecart.identique:
+        return image.cote_a_cote(avant, apres), len(ecart.zones), ecart.totale
+    dessin = image.zooms if mode == "z" else image.cote_a_cote
+    return dessin(avant, apres, ecart.zones), len(ecart.zones), False
+
+
+def mesurer(octets_avant, octets_apres) -> float:
+    """La part de la page qui a changé, 0 si rien. Bloquant."""
+    from bot.atelier import image
+    ecart = image.ecart(image.ouvrir(octets_avant), image.ouvrir(octets_apres))
+    return 0.0 if ecart.identique else round(ecart.part, 4)
+
+
+class Comparaison:
+    """La part du cog qui compare un chapitre avant et après le Q-check."""
+
+    _images = None              # dernières images dessinées
+    _relectures = None          # un verrou par fil en cours de relecture
+
+    async def _telecharger(self, fil, lots, messages=None) -> dict:
+        """{id de pièce jointe: octets}. Ce qui a disparu manque, sans erreur."""
+        messages = {} if messages is None else messages
+        octets = {}
+        for lot in lots:
+            try:
+                if lot["m"] not in messages:
+                    messages[lot["m"]] = await fil.fetch_message(lot["m"])
+                piece = discord.utils.get(messages[lot["m"]].attachments,
+                                          id=lot["a"])
+                if piece is not None:
+                    octets[lot["a"]] = await piece.read()
+            except discord.HTTPException as e:
+                log.info("Page %s illisible : %s", lot["n"], e)
+        return octets
+
+    async def comparer(self, guild, fiche) -> Resultat:
+        """Les pages que le Q-check a changées."""
+        fil = await self.fil(guild, fiche)
+        if fil is not None:
+            await self.relire_fil(fil, fiche)
+        paires, seules = pages.paires_qcheck(fiche)
+        ecarts = fiche.setdefault("ecarts", {})
+        a_mesurer = [p for p in paires if _cle(p) not in ecarts]
+
+        if a_mesurer and fil is not None:
+            messages, porte = {}, asyncio.Semaphore(EN_MEME_TEMPS)
+
+            async def une(paire):
+                async with porte:
+                    lu = await self._telecharger(fil, paire, messages)
+                    if len(lu) < 2:
+                        return
+                    try:
+                        ecarts[_cle(paire)] = await asyncio.to_thread(
+                            mesurer, *(lu[x["a"]] for x in paire))
+                    except (OSError, ValueError) as e:     # image abîmée
+                        log.info("Page %s non comparee : %s", paire[1]["n"], e)
+
+            await asyncio.gather(*(une(p) for p in a_mesurer))
+            self.sauver()
+
+        lues = [p for p in paires if _cle(p) in ecarts]
+        changees = [p for p in lues if ecarts[_cle(p)] > 0]
+        return Resultat(changees, len(lues) - len(changees),
+                        len(paires) - len(lues), seules)
+
+    async def dessiner(self, guild, fiche, paire, mode) -> tuple:
+        """L'image d'une page, avant et après. Lève LookupError si introuvable."""
+        if self._images is None:
+            self._images = collections.OrderedDict()
+        cle = (_cle(paire), mode)
+        if cle in self._images:
+            self._images.move_to_end(cle)
+            return self._images[cle]
+        fil = await self.fil(guild, fiche)
+        lu = await self._telecharger(fil, paire) if fil is not None else {}
+        if len(lu) < 2:
+            raise LookupError("page introuvable dans le fil")
+        dessin = await asyncio.to_thread(
+            rendre, *(lu[x["a"]] for x in paire), mode)
+        self._images[cle] = dessin
+        while len(self._images) > IMAGES_GARDEES:
+            self._images.popitem(last=False)
+        return dessin
+
+    # ─────────────────────────────────────────────
+    # Les fiches d'avant la refonte
+    # ─────────────────────────────────────────────
+    async def relire_fil(self, fil, fiche, avant=None):
+        """Retrouve dans le fil les pages d'une ancienne fiche, une fois.
+
+        Avant la refonte, le bot comptait les pages sans retenir lesquelles.
+        Elles sont toujours dans le fil : on les range d'après leur date.
+        """
+        if not fiche.get("a_relire"):
+            return
+        if self._relectures is None:
+            self._relectures = collections.defaultdict(asyncio.Lock)
+        async with self._relectures[fil.id]:
+            if not fiche.get("a_relire"):
+                return
+            async for message in fil.history(limit=800, oldest_first=True,
+                                             before=avant):
+                fichiers = images_de(message)
+                if message.author.bot or not fichiers:
+                    continue
+                le = message.created_at.timestamp()
+                etape, noms = pages.dater(fiche, le), [n for _, n in fichiers]
+                pages.ajouter(fiche, message.id, fichiers,
+                              pages.ranger(fiche, etape, noms, quand=le)
+                              if etape == "qcheck" else [etape] * len(noms),
+                              message.author.id, le)
+            fiche.pop("a_relire", None)
+            self.sauver()
+        self._relectures.pop(fil.id, None)
+
+
+def _cle(paire) -> str:
+    return f"{paire[0]['a']}-{paire[1]['a']}"
+
+
+def images_de(message) -> list:
+    """[(id, nom)] des images jointes à un message."""
+    return [(p.id, p.filename) for p in message.attachments
+            if pages.extension(p.filename) in pages.EXTENSIONS]

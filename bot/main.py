@@ -41,7 +41,7 @@ COGS = [
     # ─── Le site ───
     "bot.cogs.sitesync",      # planning · atelier · catalogue · auto-publication
     "bot.cogs.releases",      # /release manuel + historique
-    "bot.cogs.atelier",       # depot des pages RAW (embed + boutons)
+    "bot.cogs.atelier",       # la fabrication des chapitres, avant/après compris
     "bot.cogs.lectures",      # marque-pages des lecteurs
     "bot.cogs.recap",         # récap des sorties, le dimanche
     "bot.cogs.mp_sorties",    # MP de sortie, pour ceux qui le demandent

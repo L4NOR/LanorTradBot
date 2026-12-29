@@ -41,13 +41,15 @@ async def _charger(bot):
 
     commandes = bot.tree.get_commands(guild=discord.Object(id=GUILD_ID))
     vue_branchee = discord.ui.View.on_error.__name__ == "_erreur_vue"
+    layout_branche = discord.ui.LayoutView.on_error.__name__ == "_erreur_vue"
     modal_branche = discord.ui.Modal.on_error.__name__ == "_erreur_formulaire"
 
     # Le déchargement arrête les boucles et rend les handlers d'origine.
     for ext in list(bot.extensions):
         await bot.unload_extension(ext)
-    vue_rendue = discord.ui.View.on_error.__name__ != "_erreur_vue"
-    return echecs, commandes, vue_branchee, modal_branche, vue_rendue
+    vue_rendue = "_erreur_vue" not in (discord.ui.View.on_error.__name__,
+                                       discord.ui.LayoutView.on_error.__name__)
+    return echecs, commandes, vue_branchee and layout_branche, modal_branche, vue_rendue
 
 
 def main():
@@ -59,7 +61,7 @@ def main():
          + "".join(f"\n          ✗ {cog} — {err}" for cog, err in echecs.items()),
          not echecs),
         (f"{len(commandes)} commandes slash enregistrées", len(commandes) >= 50),
-        ("erreurs des boutons rattrapées (View.on_error)", vue_branchee),
+        ("erreurs des boutons rattrapées (View et LayoutView)", vue_branchee),
         ("erreurs des formulaires rattrapées (Modal.on_error)", modal_branche),
         ("handlers d'origine rendus au déchargement", vue_rendue),
     ]

@@ -280,7 +280,7 @@ RECAP_CHANNEL = "sorties_fr"      # #nouveaux-chapitres · "announcements" = #an
 RECAP_JOUR    = 6                 # 0 = lundi … 6 = dimanche
 RECAP_HEURE   = 18                # heure de Paris
 
-# ── Dépôt du site, pour que /atelier_pousser écrive js/data/atelier.js ──
+# ── Dépôt du site, pour que /atelier_site écrive js/data/atelier.js ──
 # Tout se met dans .env, jamais ici : le jeton est un secret.
 #   SITE_REPO=proprietaire/depot
 #   SITE_REPO_BRANCH=main
@@ -292,15 +292,12 @@ SITE_REPO_TOKEN = (os.environ.get("SITE_REPO_TOKEN")
 
 
 # ═══════════════════════════════════════════════════════
-# 📥 ATELIER — dépôt des pages RAW (cog atelier)
+# 🏭 ATELIER — la fabrication des chapitres (cog atelier)
 # ═══════════════════════════════════════════════════════
 
 # Salon où vivent les fiches de chapitre. Repli automatique sur
 # raws_archive puis workshop_chat si la clé n'existe pas sur le serveur.
 ATELIER_CHANNEL = "raws_archive"
-
-# À chaque étape validée, une ligne dans le salon ping le métier suivant.
-ATELIER_ANNONCE_ETAPE = True
 
 # Qui valide quoi. Les clés sont les étapes du site (bot/site.py · STEPS),
 # les valeurs des clés de ROLES. Une étape absente d'ici n'est ouverte
@@ -330,8 +327,8 @@ ATELIER_PREALABLES = {
 # ── Les titulaires ────────────────────────────────────────────────
 # Qui fait quoi, série par série. Quand une étape s'ouvre, elle est
 # confiée directement à son titulaire : c'est lui qui est pingé (pas tout
-# le métier), et son échéance démarre. S'il rend l'étape (↩️ sur la
-# fiche), elle retourne au pot commun et le métier prend le relais — le
+# le métier), et son échéance démarre. S'il rend l'étape (« ⋯ Autre
+# chose »), elle retourne au pot commun et le métier prend le relais — le
 # bot ne la lui recolle pas.
 # "*" vaut pour toutes les séries ; une série remplace ce qu'elle précise.
 # Un titulaire peut valider son étape sur sa série même sans le rôle.
@@ -391,7 +388,7 @@ ATELIER_DELAI_PAGES_REF = 20       # le chapitre « normal » de référence
 ATELIER_DELAI_PAGES_MIN = 0.7      # jamais moins de 70 % du délai de base
 ATELIER_DELAI_PAGES_MAX = 1.6      # jamais plus de 160 %
 
-# La rallonge, au bouton « ⏰ Plus de temps » sur la fiche.
+# La rallonge : « ⋯ Autre chose » sur la fiche, ou le bouton du rappel.
 ATELIER_RALLONGE_JOURS = 3
 ATELIER_RALLONGE_MAX = 2           # au-delà, il vaut mieux rendre
 
@@ -405,7 +402,6 @@ ATELIER_RELANCE_MAX = 2            # étapes sans délai : nombre de MP maximum
 
 # Rappels d'échéance, en MP. Chacun n'est envoyé qu'une fois par prise.
 #   veille  : il reste moins d'un jour
-#   jour_j  : l'échéance est passée
 #   retard  : n jours après l'échéance — et le staff reçoit un récap
 ATELIER_RAPPEL_RETARD_JOURS = 2
 
@@ -416,7 +412,7 @@ ATELIER_LIBERATION = True        # False = le staff libère à la main
 ATELIER_LIBERATION_JOURS = 6       # après l'échéance, pas après la prise
 
 # Une étape que personne ne prend ne réveille personne : le métier est
-# repingé dans le salon d'atelier tous les n jours, puis on passe la main
+# repingé dans le fil du chapitre tous les n jours, puis on passe la main
 # au staff plutôt que d'insister.
 ATELIER_RAPPEL_LIBRE_JOURS = 3
 ATELIER_RAPPEL_LIBRE_MAX = 3
@@ -450,8 +446,8 @@ ATELIER_SUIVI_EDITE = True
 # ── Avancement page par page ─────────────────────────────────────
 # Une étape n'est pas binaire : entre « pas commencé » et « fini » il y a
 # 14 pages sur 20. Deux sources s'en occupent — les pages déposées dans le
-# fil, comptées toutes seules, et le nombre annoncé à la main avec
-# `/atelier_avancement` quand le travail se fait ailleurs. Aucune des deux
+# fil, comptées toutes seules, et le nombre annoncé à la main (« ⋯ Autre
+# chose » sur la fiche) quand le travail se fait ailleurs. Aucune des deux
 # n'efface l'autre : la fiche affiche la plus avancée.
 ATELIER_JAUGE = True
 ATELIER_JAUGE_CASES = 10           # longueur de la barre ▰▰▰▰▱▱▱▱▱▱

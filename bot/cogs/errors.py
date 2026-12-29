@@ -9,8 +9,8 @@ intercepte chaque erreur :
   - les erreurs imprévues sont posées dans #bot-logs (voir bot/incidents.py)
 
 Les boutons et formulaires n'ont pas de gestionnaire global dans
-discord.py : on remplace donc `on_error` des classes View et Modal tant que
-ce cog est chargé. Une vue qui définit son propre `on_error` garde le sien.
+discord.py : on remplace donc `on_error` des classes View, LayoutView et
+Modal tant que ce cog est chargé. Une vue qui définit son propre `on_error` garde le sien.
 """
 import logging
 
@@ -68,14 +68,17 @@ class ErrorHandler(commands.Cog):
         bot.tree.on_error = self.on_app_command_error
         # … et sur toutes les vues et tous les formulaires
         self._vue_avant = discord.ui.View.on_error
+        self._layout_avant = discord.ui.LayoutView.on_error
         self._modal_avant = discord.ui.Modal.on_error
         discord.ui.View.on_error = _erreur_vue
+        discord.ui.LayoutView.on_error = _erreur_vue
         discord.ui.Modal.on_error = _erreur_formulaire
 
     async def cog_unload(self):
         # Restaure les handlers d'origine si le cog est déchargé
         self.bot.tree.on_error = self._previous
         discord.ui.View.on_error = self._vue_avant
+        discord.ui.LayoutView.on_error = self._layout_avant
         discord.ui.Modal.on_error = self._modal_avant
 
     async def on_app_command_error(

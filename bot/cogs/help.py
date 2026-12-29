@@ -89,12 +89,12 @@ PLANCHES = [
     Planche("02-commandes.png", "Les commandes pour tout le monde", LECTEUR),
     Planche("03-alertes.png", "Être prévenu·e des sorties", LECTEUR),
     Planche("04-sorties.png", "Les sorties de chapitres", LECTEUR),
-    Planche("05-atelier-chaine.png", "Atelier · la chaîne de fabrication", EQUIPE),
-    Planche("06-atelier-fiche.png", "Atelier · lire une fiche", EQUIPE),
-    Planche("07-atelier-boutons.png", "Atelier · les boutons de la fiche", EQUIPE),
+    Planche("05-atelier-chaine.png", "Atelier · un chapitre, du début à la fin", EQUIPE),
+    Planche("06-atelier-fiche.png", "Atelier · la fiche", EQUIPE),
+    Planche("07-atelier-avant-apres.png", "Atelier · l'avant/après du Q-check", EQUIPE),
     Planche("08-atelier-fil.png", "Atelier · le fil et les pages", EQUIPE),
     Planche("09-atelier-echeances.png", "Atelier · échéances et rappels", EQUIPE),
-    Planche("10-atelier-etabli.png", "Atelier · établi, liste et stock", EQUIPE),
+    Planche("10-atelier-a-faire.png", "Atelier · à faire et d'avance", EQUIPE),
     Planche("11-annonces.png", "Annonces, pages et automatismes", STAFF),
     Planche("12-accueil.png", "Accueil, support et recrutement", STAFF),
     Planche("13-moderation.png", "Modération et administration", ADMIN),
@@ -189,36 +189,15 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
     )
 
     if niveau >= EQUIPE:
-        atelier = (
-            "`/mes_taches` — ton établi : ce que tu as pris, ce qui "
-            "attend ton métier\n"
-            "`/atelier_raws` — ouvrir la fiche d'un chapitre\n"
-            "*Tout le reste est au bouton, sur la fiche : les cinq "
-            "métiers y sont, clique sur le tien quand c'est fait.*\n"
-            "`/atelier_avancement` — 14 pages sur 20, sans la fiche "
-            "sous la main\n"
-            "`/atelier_stock` — une plage déjà avancée, sans ouvrir de fiche\n"
-            "`/atelier_stock_retirer` — effacer une plage du stock\n"
-            "`/atelier_liste` — tout ce qui est en cours, stock compris\n"
-            "`/atelier_fiche` — revoir une fiche\n"
-            "`/atelier_eta` — fixer la date de sortie visée"
-        )
-        if niveau >= STAFF:
-            atelier += ("\n`/atelier_export` — le `atelier.js` du site, "
-                        "à jour depuis les fiches")
         embed.add_field(
-            name="🏭 L'atelier — la chaîne de fabrication",
-            value=atelier,
-            inline=False,
-        )
-
-        embed.add_field(
-            name="🎨 Lire une fiche",
+            name="🏭 L'atelier",
             value=(
-                "*Vert = fait · bleu = c'est ton tour · gris = pas encore. "
-                "Le clean et la trad avancent ensemble, l'edit attend les "
-                "deux. 🔁 renvoie à une étape déjà passée, et `/release` "
-                "ferme la fiche.*"
+                "`/a_faire` — ce qui t'attend\n"
+                "`/chapitre` — ouvrir un chapitre, ou retrouver sa fiche\n"
+                "`/avant_apres` — comparer un chapitre avant et après le Q-check\n"
+                "*Le reste se passe sur la fiche : une ligne par étape, un "
+                "bouton en face. Glisse tes pages dans le fil, puis "
+                "« C'est fini ».*"
             ),
             inline=False,
         )
@@ -228,6 +207,7 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
             name="🛠️ Équipe",
             value=(
                 "`/release` — publier une sortie à la main\n"
+                "`/atelier_site` — reporter l'atelier sur le site\n"
                 "`/site_sync` — forcer la synchro avec le site\n"
                 "`/recap` — aperçu du récap du dimanche (ou le poster "
                 "tout de suite)\n"
@@ -245,8 +225,6 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
             name="⚙️ Administration",
             value=(
                 "`/publier <page>` — (re)poster les pages de référence\n"
-                "`/atelier_etape` `/atelier_retirer` — corriger une fiche\n"
-                "`/atelier_pousser` — écrire `atelier.js` dans le dépôt du site\n"
                 "`/panneau_alertes` · `/ticket_setup` · `/recrutement_panel`\n"
                 "`/suivi_setup` — créer le rôle et le salon du suivi\n"
                 "`/raid` · `/lockdown` — protection du serveur\n"

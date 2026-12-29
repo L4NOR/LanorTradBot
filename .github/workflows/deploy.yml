@@ -47,6 +47,9 @@ jobs:
       - name: Erreurs signalées, données sauvegardées
         run: python -m tests.test_incidents
 
+      - name: Atelier et avant/après
+        run: python -m tests.test_atelier
+
       - name: Marque-pages des lecteurs
         run: python -m tests.test_lectures
 
