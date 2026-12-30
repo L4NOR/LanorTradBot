@@ -113,24 +113,30 @@ face. Tout le parcours tient en trois gestes :
 |---|---|
 | `/a_faire` | ce qui t'attend, tout ce qui est en cours, ce qui est fait d'avance |
 | `/chapitre <série> <numéro>` | ouvre un chapitre, ou retrouve sa fiche |
-| `/avant_apres <série> <numéro>` | compare un chapitre avant et après le Q-check |
+| `/avant_apres <série> <numéro>` | met et compare les pages d'avant et d'après le Q-check |
 | `/atelier_site` | (staff) régénère `atelier.js` et l'envoie dans le dépôt du site |
 
 Ce qui sert rarement est dans le menu **⋯ Autre chose** : dire où on en est,
 plus de temps, rendre l'étape, fixer la sortie visée, et pour le staff
 corriger ou supprimer la fiche. Chacun n'y voit que ce qu'il peut faire.
 
-**L'avant/après du Q-check.** L'*avant*, ce sont les pages que l'edit a
-glissées dans le fil. L'*après*, ce sont celles déposées une fois le Q-check
-commencé, que ce soit par le Q-check ou par l'edit après un renvoi. Il suffit
-de redéposer les pages corrigées, avec le même nom de fichier (à défaut, le
-même numéro de page). Le bouton **🔍 Avant / après** ouvre alors les pages qui
+**L'avant/après du Q-check.** Deux façons de mettre les pages :
+
+- `/avant_apres` dans n'importe quel fil, même un fil fait à la main pour
+  plusieurs chapitres. On clique sur **📤 Mettre l'avant** ou **📤 Mettre
+  l'après**, puis on envoie les images dans ce fil, dix par message. Le choix
+  tient une demi-heure après le dernier envoi, pour la personne qui a cliqué.
+- Dans le fil du chapitre, sans rien cliquer : ce que l'edit dépose est
+  l'*avant*, ce qui arrive une fois le Q-check commencé est l'*après*.
+
+Pour l'après, les pages corrigées suffisent, avec le même nom de fichier (à
+défaut, le même numéro de page). Le bouton **🔍 Avant / après** ouvre alors les pages qui
 ont vraiment changé, une par une, avec les corrections encadrées et agrandies ;
 une page simplement réexportée est mise de côté. Ça marche encore après la
 sortie, tant que les messages du fil existent.
 
 Le bot n'enregistre aucune page : il relit celles du fil quand on demande la
-comparaison. Un dépôt rangé sous la mauvaise étape se corrige au bouton, sous
+comparaison. Un fil supprimé emporte donc ses pages. Un dépôt rangé sous la mauvaise étape se corrige au bouton, sous
 l'accusé de réception. Une archive (`.zip`, `.pdf`) n'est pas ouverte.
 
 **Ajouter des chapitres.** Le bouton **➕ Ajouter** est sur tous les onglets de

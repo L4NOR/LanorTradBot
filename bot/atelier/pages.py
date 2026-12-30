@@ -6,7 +6,8 @@ On ne garde pas l'image : on retient où elle est (message + pièce jointe),
 et Discord la conserve.
 
     fiche["lots"] = [{"e": étape, "m": message, "a": pièce jointe,
-                      "n": nom du fichier, "le": quand, "par": qui}, …]
+                      "n": nom du fichier, "le": quand, "par": qui,
+                      "s": salon, si ce n'est pas le fil du chapitre}, …]
 
 **L'avant/après du Q-check vient de là.** Une fois l'edit livré :
 
@@ -192,14 +193,15 @@ def ranger(fiche, etape, noms, *, corrige=False, quand=None) -> list:
             for j in range(len(noms))]
 
 
-def ajouter(fiche, message_id, fichiers, etapes, par, le=None):
+def ajouter(fiche, message_id, fichiers, etapes, par, le=None, salon=None):
     """Retient des pages. `fichiers` : [(id de pièce jointe, nom)]."""
+    ailleurs = {"s": salon} if salon and salon != fiche.get("fil") else {}
     lots = fiche.setdefault("lots", [])
     connus = {x["a"] for x in lots}
     for (piece, nom), etape in zip(fichiers, etapes):
         if piece not in connus:
             lots.append({"e": etape, "m": message_id, "a": piece, "n": nom,
-                         "le": le or time.time(), "par": par})
+                         "le": le or time.time(), "par": par, **ailleurs})
 
 
 def reclasser(fiche, premier, dernier, etape) -> int:

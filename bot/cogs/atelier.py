@@ -74,6 +74,17 @@ A_NOTER = {
     "2026-12-30 tougen 260-262": ("tougen-anki", 260, 262, "edit"),
 }
 
+# Des chapitres à faire sortir de la sauvegarde, une seule fois :
+#   nom unique → {série: on garde à partir de ce chapitre}
+A_RETIRER = {
+    "2026-12-30 anciens chapitres": {
+        "tougen-anki": 257, "tokyo-underworld": 59, "catenaccio": 93},
+}
+
+# Après « Mettre l'avant », le temps pour envoyer les pages. Chaque envoi
+# repart pour autant.
+POSE_DUREE = 30 * 60
+
 PAS_EQUIPE = ("🔒 C'est réservé à l'équipe. On recrute, d'ailleurs : "
               f"{SITE_URL}/equipe")
 
@@ -92,6 +103,7 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         self._migrer()
         if SERVER_KEY == "prod":
             self._noter(A_NOTER)
+            self._retirer_anciens(A_RETIRER)
 
     async def cog_load(self):
         if ATELIER_RELANCE:
@@ -198,6 +210,44 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
             notees.append(nom)
             self.sauver()
             log.info("Atelier : note « %s » reportee", nom)
+
+    def _retirer_anciens(self, lignes):
+        """Retire les vieux chapitres demandés, une seule fois par ligne.
+
+        Une copie du fichier est gardée à côté. Sur Discord, les fils et
+        leurs pages ne bougent pas.
+        """
+        notees = self._store.setdefault("notees", [])
+        for nom, limites in lignes.items():
+            if nom in notees:
+                continue
+            if os.path.exists(self._store.path):
+                shutil.copyfile(self._store.path, os.path.join(
+                    os.path.dirname(self._store.path),
+                    "atelier.avant-menage.json"))
+            partis = []
+            for fiche in self.toutes_les_fiches():
+                limite = limites.get(fiche.get("manga"))
+                try:
+                    ancien = limite and stocklib.num(fiche["chapitre"]) < limite
+                except ValueError:
+                    continue
+                if ancien:
+                    self._oublier(fiche)
+                    partis.append(fiche["cle"])
+            for manga, limite in limites.items():
+                self._retirer_stock(manga, 0, limite - stocklib.PAS)
+            notees.append(nom)
+            self.sauver()
+            log.info("Atelier : menage « %s », %d fiche(s) : %s", nom,
+                     len(partis), ", ".join(partis) or "aucune")
+
+    def _oublier(self, fiche):
+        """La fiche quitte les données. Son message et son fil restent."""
+        for index, valeur in (("messages", fiche.get("message")),
+                              ("fils", fiche.get("fil"))):
+            self._store.get(index, {}).pop(str(valeur), None)
+        self._store["fiches"].pop(fiche["cle"], None)
 
     def _avancer_fiches(self, manga, segments, fait, par) -> list:
         """Avance les fiches de ces chapitres. [(fiche, étapes ouvertes)]."""
@@ -385,20 +435,25 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         for etape in etapes:
             membre = tient(guild, fiche, etape)
             detail = vues.echeance(fiche, etape)
+            boutons = [vues.bouton_etape(guild, fiche, etape)]
+            consigne = "Glisse tes pages ici, puis clique."
+            if etape == "qcheck":
+                boutons.append(vues.bouton("voir", "", fiche["cle"],
+                                           "Avant / après", "🔍"))
+                consigne = ("Glisse ici les pages que tu corriges, avec le même "
+                            "nom de fichier, puis clique.")
             quoi = f"{chaine.emoji(etape)} **{chaine.LE[etape]}** de " \
                    f"**{chaine.titre(fiche)}**"
             if membre is not None:
                 texte = f"{membre.mention} — à toi : {quoi}" \
                         + (f", {detail}." if detail else ".") \
-                        + "\n-# Glisse tes pages ici, puis clique."
+                        + f"\n-# {consigne}"
             else:
                 role = role_du_metier(guild, etape)
                 texte = (f"{role.mention} — " if role else "") \
                     + f"qui prend {quoi} ?"
             note = self._note_avant(fiche, etape)
-            await self.dire_dans_le_fil(
-                guild, fiche, texte + note,
-                vues.bouton_etape(guild, fiche, etape))
+            await self.dire_dans_le_fil(guild, fiche, texte + note, *boutons)
 
     @staticmethod
     def _note_avant(fiche, etape) -> str:
@@ -462,6 +517,9 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         if action == "site":
             return await self._envoyer_au_site(interaction, membre)
 
+        if action == "ouvrir-pages":
+            return await self._ouvrir_pour_pages(interaction, guild, membre, cle)
+
         if action == "choisir":         # le menu de « Tout l'atelier »
             cle = interaction.data["values"][0]
         fiche = self.fiche_par_cle(cle)
@@ -505,6 +563,12 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                                   confirme=action == "supprimer-oui")
         elif action == "voir":
             await self.montrer_comparaison(interaction, guild, fiche)
+        elif action == "panneau":
+            await interaction.response.send_message(
+                view=vues.pages_vue(fiche, suivante=self._suivante(fiche)),
+                ephemeral=True)
+        elif action == "poser":
+            await self._poser(interaction, guild, membre, fiche, arg)
         elif action == "page":
             await self._tourner(interaction, guild, fiche, int(arg[:-1]), arg[-1])
         elif action == "aller":
@@ -750,10 +814,7 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                              "Le fil et ses pages restent, mais le bot oublie "
                              "le chapitre, avant/après compris.", view=vue)
 
-        for index, valeur in (("messages", fiche.get("message")),
-                              ("fils", fiche.get("fil"))):
-            self._store.get(index, {}).pop(str(valeur), None)
-        self._store["fiches"].pop(fiche["cle"], None)
+        self._oublier(fiche)
         self.sauver()
         log.info("Atelier : %s supprime par %s", fiche["cle"], membre)
         await interaction.response.edit_message(
@@ -798,12 +859,10 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if (message.author.bot or not message.attachments
-                or not isinstance(message.channel, discord.Thread)
                 or not isinstance(message.author, discord.Member)):
             return
-        fiche = self.fiche_par_cle(
-            self._store.get("fils", {}).get(str(message.channel.id)))
-        if fiche is None or fiche.get("sortie"):
+        fiche, version = self._destination(message.channel, message.author)
+        if fiche is None:
             return
         fichiers = images_de(message)
         if not fichiers:
@@ -816,21 +875,99 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
             return
 
         async with self._depots[message.channel.id]:
-            await self._recevoir(message, fiche, fichiers)
+            await self._recevoir(message, fiche, fichiers, version)
 
-    async def _recevoir(self, message, fiche, fichiers):
+    def _destination(self, salon, membre) -> tuple:
+        """(fiche, version choisie ou None) des pages qui arrivent ici.
+
+        « Mettre l'avant » passe d'abord : la personne vient de dire ce
+        qu'elle envoie, où qu'elle soit. Sinon, le fil dit le chapitre.
+        """
+        pose = self._store.get("poses", {}).get(f"{salon.id}:{membre.id}")
+        if pose and pose["fin"] > time.time():
+            fiche = self.fiche_par_cle(pose["cle"])
+            if fiche is not None:
+                return fiche, pose["e"]
+        fiche = self.fiche_par_cle(
+            self._store.get("fils", {}).get(str(salon.id)))
+        if fiche is None or fiche.get("sortie"):
+            return None, None
+        return fiche, None
+
+    def _retenir_pose(self, salon, membre, fiche, version):
+        """Les prochaines images de `membre` ici sont cette version."""
+        maintenant = time.time()
+        poses = {k: p for k, p in self._store.get("poses", {}).items()
+                 if p["fin"] > maintenant}
+        poses[f"{salon.id}:{membre.id}"] = {
+            "cle": fiche["cle"], "e": version, "fin": maintenant + POSE_DUREE}
+        self._store["poses"] = poses
+        self.sauver()
+
+    async def _poser(self, interaction, guild, membre, fiche, version):
+        """« Mettre l'avant » / « Mettre l'après »."""
+        ici = interaction.channel
+        lieu = ici if isinstance(ici, discord.Thread) \
+            else await self.fil(guild, fiche)
+        if lieu is None or (lieu is not ici and fiche.get("sortie")):
+            return await self._dire(
+                interaction, "Ouvre un fil où tu veux, et relance `/avant_apres` "
+                             "dedans : tu y enverras les pages.")
+        if lieu is ici:
+            droits = interaction.app_permissions
+            if not (droits.view_channel and droits.read_message_history
+                    and droits.send_messages_in_threads):
+                return await self._dire(
+                    interaction, "❌ Je n'ai pas le droit de lire ou d'écrire "
+                                 "dans ce fil. `/perms_salons` règle les droits.")
+            try:
+                await lieu.join()       # sinon un fil privé reste muet
+            except discord.HTTPException as e:
+                log.info("Fil %s non rejoint : %s", lieu.id, e)
+        self._retenir_pose(lieu, membre, fiche, version)
+
+        nb = len(pages.version(fiche, version))
+        texte = (f"📤 **{vues.VERSIONS[version]} · {chaine.titre(fiche)}**\n"
+                 f"Envoie maintenant les images "
+                 f"{'ici' if lieu is ici else f'dans <#{lieu.id}>'}, dix par "
+                 "message. Je te réponds dès qu'elles arrivent.\n-# ")
+        texte += ("Ce sont les pages de l'edit, avant toute correction."
+                  if version == "edit" else
+                  "Tout le chapitre, ou seulement les pages corrigées : je trouve "
+                  "ce qui a changé. Garde les mêmes noms de fichier.")
+        if nb:
+            texte += (f"\n-# J'en ai déjà {nb} : une page du même nom remplace "
+                      "l'ancienne.")
+        await self._dire(interaction, texte)
+
+    def _suivante(self, fiche):
+        """La fiche du chapitre d'après, s'il est encore dans l'atelier."""
+        try:
+            n = int(stocklib.num(fiche["chapitre"])) + 1
+        except ValueError:
+            return None
+        suivante = self.fiche(fiche["manga"], n)
+        return suivante if suivante and not suivante.get("sortie") else None
+
+    async def _recevoir(self, message, fiche, fichiers, version=None):
         """Range les pages d'un message, et le dit."""
         guild, membre = message.guild, message.author
-        await self.relire_fil(message.channel, fiche, avant=message)
-        etape = self._etape_du_depot(guild, membre, fiche)
-        # Sans indice, on demande plutôt que de deviner.
-        base = etape or "pages"
-        etapes = pages.ranger(
-            fiche, base, [n for _, n in fichiers],
-            corrige=(self._editeur(fiche) != membre.id
-                     and du_metier(membre, "qcheck", fiche)))
+        if message.channel.id == fiche.get("fil"):
+            await self.relire_fil(message.channel, fiche, avant=message)
+        if version:
+            etape, etapes = version, [version] * len(fichiers)
+            self._retenir_pose(message.channel, membre, fiche, version)
+            if version == "qcheck":
+                fiche["qcheck_vu"] = True
+        else:
+            etape = self._etape_du_depot(guild, membre, fiche)
+            # Sans indice, on demande plutôt que de deviner.
+            etapes = pages.ranger(
+                fiche, etape or "pages", [n for _, n in fichiers],
+                corrige=(self._editeur(fiche) != membre.id
+                         and du_metier(membre, "qcheck", fiche)))
         pages.ajouter(fiche, message.id, fichiers, etapes, membre.id,
-                      message.created_at.timestamp())
+                      message.created_at.timestamp(), message.channel.id)
 
         # Déposer ses pages, c'est être dessus.
         if (etape in chaine.ouvertes(fiche)
@@ -838,15 +975,19 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                 and du_metier(membre, etape, fiche)):
             chaine.attribuer(fiche, etape, membre.id)
         self.sauver()
-        await self._accuser(message, guild, membre, fiche, etapes, sur=bool(etape))
+        await self._accuser(message, guild, membre, fiche, etapes,
+                            sur=bool(etape), version=version)
         await self.reecrire(guild, fiche)
-        await self.suivi_public(guild, fiche, maj=True)
+        if not fiche.get("sortie"):
+            await self.suivi_public(guild, fiche, maj=True)
 
-    async def _accuser(self, message, guild, membre, fiche, etapes, *, sur):
+    async def _accuser(self, message, guild, membre, fiche, etapes, *, sur,
+                       version=None):
         """« 📥 Edit : 20/20 » — un seul message, réécrit tant que ça continue."""
         rangees = [e for e in chaine.ETAPES if e in etapes]
         dernier = fiche.get("accuse") or {}
         suite = (dernier.get("etapes") == rangees and dernier.get("par") == membre.id
+                 and dernier.get("salon", fiche.get("fil")) == message.channel.id
                  and time.time() - dernier.get("le", 0) < pages.MEME_DEPOT)
         premier = min(dernier["premier"], message.id) if suite else message.id
 
@@ -855,7 +996,7 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
             vue = self._vue_rangement(fiche, f"{premier}-{message.id}")
         else:
             contenu, vue = self._texte_depot(guild, membre, fiche, rangees,
-                                             f"{premier}-{message.id}")
+                                             f"{premier}-{message.id}", version)
         fil = message.channel
         try:
             if suite:
@@ -869,13 +1010,21 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         except discord.HTTPException as e:
             return log.warning("Accuse de %s non envoye : %s", fiche["cle"], e)
         fiche["accuse"] = {"message": accuse.id, "premier": premier,
+                           "salon": fil.id,
                            "etapes": rangees, "par": membre.id, "le": time.time()}
         self.sauver()
 
-    def _texte_depot(self, guild, membre, fiche, rangees, lot):
+    def _texte_depot(self, guild, membre, fiche, rangees, lot, version=None):
+        """`version` : « avant » ou « après », si la personne l'a choisie."""
         lignes = []
         for etape in rangees:
-            if etape == "qcheck":
+            if version:
+                # Son fil peut servir à plusieurs chapitres : on dit lequel.
+                n = len(pages.version(fiche, version))
+                lignes.append(f"📥 **{vues.VERSIONS[version]} · "
+                              f"{chaine.titre(fiche)}** : {n} "
+                              f"page{'s' if n > 1 else ''}")
+            elif etape == "qcheck":
                 n = len(pages.version(fiche, "qcheck"))
                 lignes.append(f"🔍 **Pages corrigées** : {n}. L'avant/après "
                               "est à jour.")
@@ -893,9 +1042,15 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                         or pages.fait(fiche, a_finir) >= total):
             vue.add_item(vues.bouton("fini", a_finir, fiche["cle"],
                                      "C'est fini", "✅", Style.success))
-        if "qcheck" in rangees:
+        manque = [e for e in vues.VERSIONS if not pages.version(fiche, e)]
+        if version and manque:
+            vue.add_item(vues.bouton_mettre(fiche, manque[0]))
+        elif "qcheck" in rangees or version:
             vue.add_item(vues.bouton("voir", "", fiche["cle"],
                                      "Avant / après", "🔍"))
+        suivante = self._suivante(fiche) if version else None
+        if suivante is not None:
+            vue.add_item(vues.bouton_suivant(suivante))
         vue.add_item(vues.bouton("ranger", lot, fiche["cle"],
                                  "Ce n'est pas la bonne étape"))
         return "\n".join(lignes), vue
@@ -938,14 +1093,14 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload):
-        """Des pages supprimées du fil ne comptent plus."""
-        fiche = self.fiche_par_cle(
-            self._store.get("fils", {}).get(str(payload.channel_id)))
-        if fiche is not None and pages.oublier(fiche, payload.message_id):
-            self.sauver()
-            guild = self.bot.get_guild(GUILD_ID)
-            if guild is not None:
-                await self.reecrire(guild, fiche)
+        """Des pages supprimées ne comptent plus, où qu'elles aient été."""
+        for fiche in self.toutes_les_fiches():
+            if pages.oublier(fiche, payload.message_id):
+                self.sauver()
+                guild = self.bot.get_guild(GUILD_ID)
+                if guild is not None:
+                    await self.reecrire(guild, fiche)
+                return
 
     # ═══════════════════════════════════════════════
     # L'avant/après
@@ -956,7 +1111,8 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         resultat = await self.comparer(guild, fiche)
         if not resultat.changees:
             return await interaction.followup.send(
-                self._rien_a_comparer(fiche, resultat), ephemeral=True)
+                view=vues.pages_vue(fiche, self._rien_a_comparer(fiche, resultat),
+                                    self._suivante(fiche)), ephemeral=True)
         vue, fichier = await self._page_comparee(guild, fiche, resultat, 0, "z")
         await interaction.followup.send(
             view=vue, **({"file": fichier} if fichier else {}), ephemeral=True)
@@ -986,30 +1142,27 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
 
     @staticmethod
     def _rien_a_comparer(fiche, resultat) -> str:
-        """Dire ce qui manque, et comment faire pour l'avoir."""
-        avant = pages.version(fiche, "edit")
-        titre = f"🔍 **{chaine.titre(fiche)}** — "
+        """Pourquoi il n'y a rien à montrer, et ce qu'il faut faire."""
+        avant, apres = (pages.version(fiche, e) for e in vues.VERSIONS)
+        if not avant and not apres:
+            return "Il me faut les deux versions pour comparer."
         if not avant:
-            return (titre + "il me manque la version **d'avant** le Q-check.\n"
-                    "Ce sont les pages que l'edit glisse dans le fil avant de "
-                    "cliquer sur « C'est fini »."
-                    + ("" if fiche.get("sortie") else
-                       " Elles peuvent encore y aller maintenant."))
-        if resultat.identiques:
-            return (titre + f"les {resultat.identiques} page(s) déposée(s) au "
-                    "Q-check sont identiques à celles de l'edit.")
+            return ("Il me manque l'avant : les pages de l'edit, telles "
+                    "qu'elles étaient avant les corrections.")
+        if not apres:
+            return ("Aucune page corrigée pour l'instant. Seules celles que le "
+                    "Q-check a changées suffisent, avec le même nom de fichier.")
         if resultat.seules:
-            noms = ", ".join(f"`{x['n']}`" for x in resultat.seules[:5])
-            return (titre + f"je n'arrive pas à relier {noms} aux pages de "
-                    "l'edit. Garde le même nom de fichier (ou au moins le même "
-                    "numéro de page) et redépose-les.")
+            noms = ", ".join(f"`{vues.couper(x['n'], 60)}`"
+                             for x in resultat.seules[:5])
+            return (f"Je n'arrive pas à relier {noms} aux pages d'avant. Garde "
+                    "le même nom de fichier (ou au moins le même numéro de "
+                    "page) et renvoie-les.")
         if resultat.illisibles:
-            return titre + "les pages ne sont plus lisibles dans le fil."
-        if fiche.get("sortie"):
-            return titre + "le Q-check n'a déposé aucune page corrigée."
-        return (titre + "aucune page corrigée pour l'instant.\n"
-                "Glisse dans le fil les pages que le Q-check a corrigées "
-                "(seulement celles-là, avec le même nom de fichier).")
+            return ("Je ne retrouve plus ces pages : le message ou le fil a été "
+                    "supprimé. Renvoie-les.")
+        return (f"Aucune différence : les {resultat.identiques} page(s) d'après "
+                "sont identiques à celles d'avant.")
 
     # ═══════════════════════════════════════════════
     # Ouvrir et fermer une fiche
@@ -1103,7 +1256,8 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                 "Glisse les tiennes, dix par message : je les compte et je les "
                 "range sous ton étape.\n"
                 "-# Garde le même nom de fichier pour une page du début à la "
-                "fin. C'est ce qui permet l'avant/après du Q-check.")
+                "fin. C'est ce qui permet l'avant/après du Q-check "
+                "(`/avant_apres`).")
         except discord.HTTPException as e:
             log.warning("Fil de %s non cree : %s", fiche["cle"], e)
 
@@ -1310,7 +1464,7 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
 
     @app_commands.command(
         name="avant_apres",
-        description="Comparer un chapitre avant et après le Q-check")
+        description="Mettre et comparer les pages d'avant et d'après le Q-check")
     @app_commands.describe(serie="La série", numero="Le numéro du chapitre")
     @app_commands.choices(serie=SERIES)
     @app_commands.guilds(GUILD)
@@ -1319,17 +1473,71 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         if not est_equipe(interaction.user):
             return await self._dire(interaction, PAS_EQUIPE)
         fiche = self.fiche(serie.value, numero)
-        if fiche is None:
+        if fiche is not None:
+            return await self.montrer_comparaison(
+                interaction, interaction.guild, fiche)
+
+        try:
+            numero = stocklib.label(stocklib.num(numero))
+        except ValueError:
+            return await self._dire(interaction, "❌ Un numéro, tout simplement.")
+        if self._est_publie(serie.value, numero) \
+                or not self._ouvre_pour_pages(interaction.user):
             return await self._dire(
                 interaction, f"❌ Pas de fiche pour **{serie.name} {numero}**.")
-        await self.montrer_comparaison(interaction, interaction.guild, fiche)
+        vue = ui.View(timeout=None)
+        vue.add_item(vues.bouton(
+            "ouvrir-pages", "", chaine.cle_de(serie.value, numero),
+            "Ouvrir sa fiche", "📂", Style.primary))
+        await self._dire(
+            interaction, f"**{serie.name} {numero}** n'a pas encore de fiche, et "
+                         "c'est elle qui retient les pages. Je l'ouvre au Q-check, "
+                         "ou là où en est le chapitre s'il est d'avance.", view=vue)
+
+    @staticmethod
+    def _ouvre_pour_pages(membre) -> bool:
+        return any(peut(membre, e) for e in ("pages", "edit", "qcheck"))
+
+    async def _ouvrir_pour_pages(self, interaction, guild, membre, cle):
+        """Ouvre la fiche d'un chapitre édité, pour y mettre l'avant/après."""
+        manga, _, chapitre = cle.partition(":")
+        if not self._ouvre_pour_pages(membre):
+            return await self._dire(interaction, "🔒 C'est un autre métier.")
+        fiche = self.fiche(manga, chapitre)
+        if fiche is not None:           # deux clics, ou quelqu'un d'autre
+            return await self.montrer_comparaison(interaction, guild, fiche)
+        salon = self._salon(guild)
+        if salon is None:
+            return await self._dire(
+                interaction, "❌ Je ne trouve pas le salon de l'atelier. Il "
+                             "s'appelle `pages-raws` d'habitude.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        avance = stocklib.contient(self.stock(manga), chapitre)
+        try:
+            fiche = await self._creer_fiche(guild, membre, salon, manga, chapitre,
+                                            fait=None if avance else "edit")
+        except discord.HTTPException as e:
+            return await self._dire(interaction, self._refus_salon(salon, e))
+        await interaction.followup.send(
+            view=vues.pages_vue(fiche, suivante=self._suivante(fiche)),
+            ephemeral=True)
+        await self._prevenir(guild, fiche, chaine.ouvertes(fiche))
+        await self.suivi_public(guild, fiche)
 
     @avant_apres.autocomplete("numero")
     async def _ac_avant_apres(self, interaction: discord.Interaction, saisie: str):
         fiches = [f for f in self.toutes_les_fiches() if f.get("qcheck_vu")]
         fiches.sort(key=lambda f: -(f.get("ouvert_le") or 0))
-        return self._proposer(
-            getattr(interaction.namespace, "serie", None), saisie, fiches)
+        serie = getattr(interaction.namespace, "serie", None)
+        choix = self._proposer(serie, saisie, fiches)
+        for plage in self.stock(serie) if serie in MANGAS else []:
+            if stocklib.rang(plage.get("fait")) < stocklib.rang("edit"):
+                continue
+            choix += [app_commands.Choice(
+                name=f"{n} — {MANGAS[serie]['name']}, d'avance"[:100], value=n)
+                for n in stocklib.deplier([(plage["de_n"], plage["a_n"])])
+                if saisie in n]
+        return choix[:25]
 
     # ═══════════════════════════════════════════════
     # /atelier_site

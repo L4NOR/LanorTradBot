@@ -215,6 +215,9 @@ class Fil(_Lieu, discord.Thread):
     async def edit(self, **k):
         self.archived = k.get("archived", False)
 
+    async def join(self):
+        self.rejoint = True
+
     async def history(self, limit=None, oldest_first=True, before=None):
         for m in list(self.messages):
             if before is None or m.id < before.id:
@@ -289,6 +292,8 @@ class Interaction:
         self.type = discord.InteractionType.component
         self.data = {"custom_id": custom_id, "values": valeurs or []}
         self.modal, self.dits, self.vue, self.fichier = None, [], None, None
+        self.channel = getattr(message, "channel", None)
+        self.app_permissions = discord.Permissions.all()
         self._fait = False
         self.response = SimpleNamespace(
             is_done=lambda: self._fait, send_message=self._repond,
@@ -476,8 +481,9 @@ class Scene:
             chapters=expand_chapters({serie: {"c": [
                 [c, 20, {"d": "2026-10-17"}] for c in chapitres]}}))
 
-    async def clic(self, qui, custom_id, message=None, valeurs=None):
+    async def clic(self, qui, custom_id, message=None, valeurs=None, salon=None):
         i = Interaction(self.bot, self.guild, qui, message, custom_id, valeurs)
+        i.channel = salon or i.channel
         await self.cog.on_interaction(i)
         return i
 
@@ -487,8 +493,9 @@ class Scene:
         await modal.on_submit(i)
         return i
 
-    async def commande(self, qui, nom, *args):
+    async def commande(self, qui, nom, *args, salon=None):
         i = Interaction(self.bot, self.guild, qui)
+        i.channel = salon
         await getattr(self.cog, nom).callback(self.cog, i, *args)
         return i
 
@@ -596,7 +603,8 @@ async def tester_parcours():
             f"fab:voir::{cle}" in boutons_de(message.view))
     i = await s.clic(s.zed, f"fab:voir::{cle}", message)
     verifie("rien de corrigé : le bot dit quoi faire",
-            "aucune page corrigée" in i.dit and "Glisse dans le fil" in i.dit)
+            "Aucune page corrigée" in i.dit and "**Avant Q-check** · 20 pages" in i.dit
+            and f"fab:poser:qcheck:{cle}" in boutons_de(i.vue))
 
     await s.deposer(
         s.zed, fil, ("TA_07_corrigé.png", planche(7, "Je t'avais")),
@@ -871,6 +879,129 @@ async def tester_sorties():
             not s.cog.fiche("tougen-anki", "253").get("sortie"))
 
 
+async def tester_depot_libre():
+    """/avant_apres prend les pages, même dans un fil fait à la main."""
+    s = Scene()
+    serie = discord.app_commands.Choice(name="🗡️ Tougen Anki", value="tougen-anki")
+    i = Interaction(s.bot, s.guild, s.chef)
+    await s.cog.faire_ajout(i, "tougen-anki", [(257, 258)], "edit", en_cours=True)
+    f257, f258 = (s.cog.fiche("tougen-anki", c) for c in ("257", "258"))
+    cle = f257["cle"]
+    verifie("au Q-check, le fil propose l'avant/après",
+            f"fab:voir::{cle}" in boutons_de(s.guild.fils[f257["fil"]].messages[-1].view))
+
+    mien = Fil(s.guild, "Qcheck 257 à 262 (Tougen Anki)")
+    s.guild.fils[mien.id] = mien
+    await s.deposer(s.chef, mien, ("01.png", planche(1)))
+    verifie("un fil quelconque : le bot ne se mêle de rien", len(mien.messages) == 1)
+
+    i = await s.commande(s.chef, "avant_apres", serie, "257", salon=mien)
+    verifie("rien à comparer : /avant_apres propose de mettre les pages",
+            {f"fab:poser:edit:{cle}", f"fab:poser:qcheck:{cle}"} <= set(boutons_de(i.vue)))
+    i = await s.clic(s.chef, f"fab:poser:edit:{cle}", salon=mien)
+    verifie("« Mettre l'avant » : c'est ici, et le bot rejoint le fil",
+            "les images ici" in i.dit and mien.rejoint)
+    avant = [(f"{n:02}.png", planche(n, "Je t'avait")) for n in range(1, 13)]
+    await s.deposer(s.zed, mien, ("99.png", planche(9)))
+    verifie("… pour cette personne seulement", not f257["lots"])
+    await s.deposer(s.chef, mien, *avant[:10])
+    await s.deposer(s.chef, mien, *avant[10:])
+    verifie("les 12 pages, en deux envois, sont l'avant",
+            len(pages.version(f257, "edit")) == 12)
+    accuse = mien.messages[-1]
+    verifie("un seul accusé, qui dit le chapitre et la suite",
+            sum("257" in (m.content or "") for m in mien.messages) == 1
+            and "Avant Q-check" in accuse.content and "12 pages" in accuse.content
+            and f"fab:poser:qcheck:{cle}" in boutons_de(accuse.view))
+    await s.clic(s.chef, f"fab:poser:qcheck:{cle}", accuse)
+    await s.deposer(s.chef, mien, *[(n, planche(i, "Je t'avais") if i == 7 else o)
+                                    for i, (n, o) in enumerate(avant, 1)])
+    verifie("puis tout le chapitre corrigé en après",
+            len(pages.version(f257, "qcheck")) == 12
+            and len(pages.version(f257, "edit")) == 12)
+    accuse = mien.messages[-1]
+    verifie("les deux versions sont là : comparer, ou passer au 258",
+            {f"fab:voir::{cle}", f"fab:panneau::{f258['cle']}"}
+            <= set(boutons_de(accuse.view)))
+    i = await s.clic(s.chef, f"fab:voir::{cle}", accuse)
+    verifie("la comparaison trouve la seule page changée",
+            "**1** page changée" in i.dit and "Page 7" in i.dit
+            and i.fichier is not None)
+    await s.cog.on_raw_message_delete(SimpleNamespace(
+        channel_id=mien.id, message_id=f257["lots"][0]["m"]))
+    verifie("un message supprimé là-bas ne compte plus",
+            len(pages.version(f257, "edit")) == 2)
+
+    await s.clic(s.chef, f"fab:poser:edit:{f258['cle']}", salon=mien)
+    await s.deposer(s.chef, mien, *avant[:2])
+    verifie("258 dans le même fil : rien ne se mélange",
+            len(pages.version(f258, "edit")) == 2
+            and len(pages.version(f257, "edit")) == 2)
+    s.cog._store["poses"] = {k: {**p, "fin": 0} for k, p in s.cog._store["poses"].items()}
+    await s.deposer(s.chef, mien, ("03.png", planche(3)))
+    verifie("une demi-heure plus tard, le fil redevient un fil",
+            len(pages.version(f258, "edit")) == 2)
+
+    i = Interaction(s.bot, s.guild, s.chef, None, f"fab:poser:edit:{cle}")
+    i.channel, i.app_permissions = mien, discord.Permissions.none()
+    await s.cog.on_interaction(i)
+    verifie("fil illisible pour le bot : il le dit", "pas le droit" in i.dit)
+    i = await s.clic(s.chef, f"fab:poser:edit:{cle}", salon=s.equipe)
+    verifie("hors d'un fil : il envoie vers celui du chapitre",
+            f"<#{f257['fil']}>" in i.dit)
+
+    s.cog.stock()["tougen-anki"] = [cog_atelier.stocklib.plage("260", "262", "edit")]
+    i = Interaction(s.bot, s.guild, s.chef)
+    i.namespace = SimpleNamespace(serie="tougen-anki")
+    choix = [c.value for c in await s.cog._ac_avant_apres(i, "26")]
+    verifie("les chapitres d'avance sont proposés aussi", choix == ["260", "261", "262"])
+    i = await s.commande(s.chef, "avant_apres", serie, "260", salon=mien)
+    ouvrir = "fab:ouvrir-pages::tougen-anki:260"
+    verifie("sans fiche : le bot propose de l'ouvrir", ouvrir in boutons_de(i.vue))
+    i = await s.clic(s.chef, ouvrir, salon=mien)
+    f260 = s.cog.fiche("tougen-anki", "260")
+    verifie("… au Q-check, et on peut y mettre les pages",
+            f260 and chaine.ouvertes(f260) == ["qcheck"]
+            and f"fab:poser:edit:{f260['cle']}" in boutons_de(i.vue))
+    i = await s.commande(s.chef, "avant_apres", serie, "abc", salon=mien)
+    verifie("un numéro qui n'en est pas un : refusé", "Un numéro" in i.dit)
+
+
+def tester_menage():
+    """Les anciens chapitres quittent la sauvegarde, une fois, avec copie."""
+    s = Scene()
+    plage = cog_atelier.stocklib.plage
+    for manga, ch in (("tougen-anki", "256"), ("tougen-anki", "257"),
+                      ("tokyo-underworld", "56.5"), ("tokyo-underworld", "59"),
+                      ("catenaccio", "92"), ("catenaccio", "93"),
+                      ("satsudou", "18")):
+        cle = chaine.cle_de(manga, ch)
+        fil = len(s.cog._store["fiches"]) + 500
+        s.cog._store["fiches"][cle] = {"cle": cle, "manga": manga, "chapitre": ch,
+                                       "etapes": {}, "fil": fil, "message": fil + 100}
+        s.cog._store["fils"][str(fil)] = s.cog._store["messages"][str(fil + 100)] = cle
+    s.cog.stock()["catenaccio"] = [plage("90", "120", "clean")]
+    s.cog.stock()["tokyo-underworld"] = [plage("44", "58", "qcheck")]
+    s.cog.sauver()
+    s.cog._retirer_anciens(cog_atelier.A_RETIRER)
+    restent = ["tougen-anki:257", "tokyo-underworld:59", "catenaccio:93", "satsudou:18"]
+    verifie("ménage : seuls les chapitres sous la limite partent",
+            list(s.cog._store["fiches"]) == restent)
+    verifie("… avec leurs fils et leurs messages",
+            sorted(s.cog._store["fils"].values()) == sorted(restent)
+            == sorted(s.cog._store["messages"].values()))
+    verifie("… et leur part de la réserve",
+            [(p["de"], p["a"]) for p in s.cog.stock("catenaccio")] == [("93", "120")]
+            and "tokyo-underworld" not in s.cog.stock())
+    copie = os.path.join(os.path.dirname(s.cog._store.path), "atelier.avant-menage.json")
+    with open(copie, encoding="utf-8") as f:
+        verifie("… une copie d'avant est gardée", len(json.load(f)["fiches"]) == 7)
+    s.cog._store["fiches"]["catenaccio:5"] = {"cle": "catenaccio:5",
+                                              "manga": "catenaccio", "chapitre": "5"}
+    s.cog._retirer_anciens(cog_atelier.A_RETIRER)
+    verifie("… et ça ne se rejoue pas", "catenaccio:5" in s.cog._store["fiches"])
+
+
 def tester_note():
     """L'avancement noté une fois au démarrage (`A_NOTER`)."""
     s = Scene()
@@ -975,7 +1106,10 @@ def main():
     tester_image()
     vider_donnees()
     tester_note()
+    vider_donnees()
+    tester_menage()
     for scenario in (tester_parcours, tester_a_cote, tester_ajout, tester_sorties,
+                     tester_depot_libre,
                      tester_migration):
         vider_donnees()
         asyncio.run(scenario())

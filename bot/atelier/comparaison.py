@@ -1,9 +1,10 @@
 """
 L'avant/après du Q-check
 =========================
-Le bot ne stocke aucune page : elles sont dans le fil du chapitre, et
-Discord les garde même quand le fil est fermé. On va les relire à la
-demande, on les compare, on montre celles qui ont changé.
+Le bot ne stocke aucune page : elles sont là où on les a déposées (le fil
+du chapitre, ou un autre avec `/avant_apres`), et Discord les garde même
+quand le fil est fermé. On va les relire à la demande, on les compare, on
+montre celles qui ont changé.
 
 La première ouverture compare tout le chapitre (quelques secondes) ; le
 résultat est retenu sur la fiche, les suivantes sont immédiates.
@@ -57,14 +58,29 @@ class Comparaison:
     _images = None              # dernières images dessinées
     _relectures = None          # un verrou par fil en cours de relecture
 
-    async def _telecharger(self, fil, lots, messages=None) -> dict:
+    async def _lieu(self, guild, fil, lot, lieux):
+        """Le salon où une page a été déposée, ou None s'il a disparu."""
+        ailleurs = lot.get("s")
+        if not ailleurs:
+            return fil
+        if ailleurs not in lieux:
+            lieux[ailleurs] = (guild.get_thread(ailleurs)
+                               or guild.get_channel(ailleurs)
+                               or await guild.fetch_channel(ailleurs))
+        return lieux[ailleurs]
+
+    async def _telecharger(self, guild, fil, lots, messages=None, lieux=None):
         """{id de pièce jointe: octets}. Ce qui a disparu manque, sans erreur."""
         messages = {} if messages is None else messages
+        lieux = {} if lieux is None else lieux
         octets = {}
         for lot in lots:
             try:
                 if lot["m"] not in messages:
-                    messages[lot["m"]] = await fil.fetch_message(lot["m"])
+                    lieu = await self._lieu(guild, fil, lot, lieux)
+                    if lieu is None:
+                        continue
+                    messages[lot["m"]] = await lieu.fetch_message(lot["m"])
                 piece = discord.utils.get(messages[lot["m"]].attachments,
                                           id=lot["a"])
                 if piece is not None:
@@ -82,12 +98,14 @@ class Comparaison:
         ecarts = fiche.setdefault("ecarts", {})
         a_mesurer = [p for p in paires if _cle(p) not in ecarts]
 
-        if a_mesurer and fil is not None:
-            messages, porte = {}, asyncio.Semaphore(EN_MEME_TEMPS)
+        if a_mesurer:
+            messages, lieux = {}, {}
+            porte = asyncio.Semaphore(EN_MEME_TEMPS)
 
             async def une(paire):
                 async with porte:
-                    lu = await self._telecharger(fil, paire, messages)
+                    lu = await self._telecharger(guild, fil, paire,
+                                                 messages, lieux)
                     if len(lu) < 2:
                         return
                     try:
@@ -113,7 +131,7 @@ class Comparaison:
             self._images.move_to_end(cle)
             return self._images[cle]
         fil = await self.fil(guild, fiche)
-        lu = await self._telecharger(fil, paire) if fil is not None else {}
+        lu = await self._telecharger(guild, fil, paire)
         if len(lu) < 2:
             raise LookupError("page introuvable dans le fil")
         dessin = await asyncio.to_thread(

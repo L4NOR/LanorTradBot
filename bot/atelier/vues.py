@@ -460,6 +460,43 @@ def avance_vue(stock, membre) -> ui.LayoutView:
 IMAGE = "avant-apres.jpg"
 
 
+# Les deux versions qu'on compare, sous l'étape où leurs pages sont rangées.
+VERSIONS = {"edit": "Avant Q-check", "qcheck": "Après Q-check"}
+METTRE = {"edit": "Mettre l'avant", "qcheck": "Mettre l'après"}
+
+
+def bouton_mettre(fiche, etape, style=Style.primary) -> ui.Button:
+    return bouton("poser", etape, fiche["cle"], METTRE[etape], "📤", style)
+
+
+def bouton_suivant(suivante) -> ui.Button:
+    return bouton("panneau", "", suivante["cle"],
+                  f"Passer au {suivante['chapitre']}", "⏭️")
+
+
+def pages_vue(fiche, mot="", suivante=None) -> ui.LayoutView:
+    """Ce que le bot a de chaque version, et de quoi mettre le reste."""
+    nb = {e: len(pages.version(fiche, e)) for e in VERSIONS}
+    etat = "\n".join(
+        f"{'✅' if nb[e] else '⬜'} **{nom}** · "
+        + (f"{nb[e]} page{'s' if nb[e] > 1 else ''}" if nb[e] else "aucune page")
+        for e, nom in VERSIONS.items())
+    boutons = [bouton_mettre(fiche, e, Style.secondary if nb[e] else Style.primary)
+               for e in VERSIONS]
+    if all(nb.values()):
+        boutons.append(bouton("voir", "", fiche["cle"], "Comparer", "🔍",
+                              Style.success))
+    if suivante is not None:
+        boutons.append(bouton_suivant(suivante))
+    return _page(
+        ui.TextDisplay(f"## 🔍 Avant / après Q-check\n**{chaine.titre(fiche)}**"),
+        ui.TextDisplay(etat + (f"\n\n{mot}" if mot else "")),
+        ui.Separator(),
+        ui.TextDisplay("Clique sur la version que tu veux mettre, puis envoie "
+                       "les images dans la conversation, dix par message."),
+        ui.ActionRow(*boutons))
+
+
 def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.LayoutView:
     """Une page corrigée à la fois. `mode` : « z » zoom, « p » page entière."""
     cle, paires = fiche["cle"], resultat.changees
@@ -487,7 +524,8 @@ def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.Layout
                    actif=index < nb - 1),
             bouton("page", f"{index}{'p' if mode == 'z' else 'z'}", cle,
                    "Page entière" if mode == "z" else "Zoom",
-                   "🖼️" if mode == "z" else "🔎", actif=not totale))]
+                   "🖼️" if mode == "z" else "🔎", actif=not totale),
+            bouton("panneau", "", cle, "Pages", "📤"))]
 
     if nb > 1:
         # Un menu tient 25 lignes : on montre celles autour de la page ouverte.
