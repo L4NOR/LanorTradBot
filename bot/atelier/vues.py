@@ -497,35 +497,54 @@ def depot_vue(fiche, version) -> ui.LayoutView:
         ui.TextDisplay(consigne), ui.ActionRow(*boutons))
 
 
-def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.LayoutView:
-    """Une page corrigée à la fois. `mode` : « z » zoom, « p » page entière."""
-    cle, paires = fiche["cle"], resultat.changees
-    nb = len(paires)
+def _etat_planche(planche, dessin) -> str:
+    if planche.apres is None:
+        return "pas de version d'après"
+    if planche.avant is None:
+        return "pas de version d'avant"
+    if dessin is None:
+        return "supprimée de la conversation"
+    if dessin.totale:
+        return "toute la page a changé"
+    if not dessin.corrections:
+        return "identique"
+    return f"{dessin.corrections} correction{'s' if dessin.corrections > 1 else ''}"
+
+
+def comparaison_vue(fiche, planches, index, mode, dessin) -> ui.LayoutView:
+    """Toutes les pages envoyées, une à la fois.
+
+    `mode` : « p » page entière, « z » zoom ; en majuscule, sans les carrés.
+    `dessin` : None si la page n'est plus lisible.
+    """
+    cle, nb = fiche["cle"], len(planches)
+    corrigees = sum(p.corrigee for p in planches)
     tete = (f"## 🔍 Avant / après Q-check\n**{chaine.titre(fiche)}** · "
-            f"**{nb}** page{'s' if nb > 1 else ''} changée"
-            f"{'s' if nb > 1 else ''}")
-    total = pages.total(fiche) or len(pages.version(fiche, "edit"))
-    if total >= nb:
-        tete += f" sur {total}"
+            f"**{nb}** page{'s' if nb > 1 else ''} · "
+            + (f"**{corrigees}** corrigée{'s' if corrigees > 1 else ''}"
+               if corrigees else "aucune différence"))
+    noms = [pages.nom_page(fiche, p.avant or p.apres) for p in planches]
 
-    detail = f"### {pages.nom_page(fiche, paires[index][0])}"
-    if totale:
-        detail += " · toute la page a changé"
-    else:
-        detail += f" · {nb_zones} correction{'s' if nb_zones > 1 else ''}"
-
-    elements = [
-        ui.TextDisplay(tete),
-        ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{IMAGE}")),
-        ui.TextDisplay(detail),
+    zoom, cadres = mode.lower() == "z", mode.islower()
+    autre_vue = "p" if zoom else "z"
+    elements = [ui.TextDisplay(tete)]
+    if dessin is not None:
+        elements.append(ui.MediaGallery(
+            discord.MediaGalleryItem(f"attachment://{IMAGE}")))
+    elements += [
+        ui.TextDisplay(f"### {noms[index]} · {_etat_planche(planches[index], dessin)}"),
         ui.ActionRow(
             bouton("page", f"{index - 1}{mode}", cle, "", "◀️", actif=index > 0),
             bouton("rien", "", cle, f"{index + 1} / {nb}", actif=False),
             bouton("page", f"{index + 1}{mode}", cle, "", "▶️",
                    actif=index < nb - 1),
-            bouton("page", f"{index}{'p' if mode == 'z' else 'z'}", cle,
-                   "Page entière" if mode == "z" else "Zoom",
-                   "🖼️" if mode == "z" else "🔎", actif=not totale))]
+            bouton("page", f"{index}{autre_vue if cadres else autre_vue.upper()}",
+                   cle, "Page entière" if zoom else "Zoom",
+                   "🖼️" if zoom else "🔎",
+                   actif=bool(dessin and dessin.corrections and not dessin.totale)),
+            bouton("page", f"{index}{mode.swapcase()}", cle,
+                   "Sans les carrés" if cadres else "Avec les carrés",
+                   "⬜" if cadres else "🟥"))]
 
     if nb > 1:
         # Un menu tient 25 lignes : on montre celles autour de la page ouverte.
@@ -534,19 +553,8 @@ def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.Layout
             custom_id=f"{PREFIXE}:aller:{mode}:{cle}",
             placeholder="Aller à une page…",
             options=[discord.SelectOption(
-                label=pages.nom_page(fiche, avant)[:100], value=str(i),
-                default=i == index)
-                for i, (avant, _) in list(enumerate(paires))[debut:debut + 25]])))
-
+                label=noms[i][:80] + (" · corrigée" if planches[i].corrigee else ""),
+                value=str(i), default=i == index)
+                for i in range(nb)[debut:debut + 25]])))
     # Tout le monde voit ce message : rien des échanges de l'équipe ici.
-    petits = []
-    if resultat.identiques:
-        petits.append(f"{resultat.identiques} page(s) sans changement")
-    if resultat.seules:
-        noms = ", ".join(couper(x["n"], 30) for x in resultat.seules[:5])
-        petits.append(f"sans version d'avant : {noms}")
-    if resultat.illisibles:
-        petits.append(f"{resultat.illisibles} page(s) supprimée(s) depuis")
-    if petits:
-        elements.append(ui.TextDisplay("-# " + " · ".join(petits)))
     return _page(*elements)

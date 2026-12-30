@@ -163,16 +163,22 @@ def _jpeg(image) -> bytes:
 
 
 def cote_a_cote(avant, apres, zones=()) -> bytes:
-    """La page entière, avant à gauche et après à droite."""
-    large = min(PANNEAU_MAX, max(avant.width, apres.width))
-    haut = max(round(large * im.height / im.width) for im in (avant, apres))
+    """La page entière, avant à gauche et après à droite.
+
+    Un des deux peut être None : son côté reste vide.
+    """
+    presentes = [im for im in (avant, apres) if im is not None]
+    large = min(PANNEAU_MAX, max(im.width for im in presentes))
+    haut = max(round(large * im.height / im.width) for im in presentes)
     toile = Image.new("RGB", (2 * large + ECART, BANDEAU + haut), FOND)
     dessin = ImageDraw.Draw(toile)
     for x, im, cote, couleur in ((0, avant, "avant", ROUGE),
                                  (large + ECART, apres, "apres", VERT)):
+        _bandeau(dessin, x, large, cote, couleur)
+        if im is None:
+            continue
         h = round(large * im.height / im.width)
         toile.paste(im.resize((large, h), Image.Resampling.LANCZOS), (x, BANDEAU))
-        _bandeau(dessin, x, large, cote, couleur)
         trait = max(3, large // 220)
         for x0, y0, x1, y1 in zones:
             dessin.rectangle((x + x0 * large, BANDEAU + y0 * h,
@@ -195,13 +201,15 @@ def _cadrer(zone, image):
     return tuple(round(v) for v in (cx - dl, cy - dh, cx + dl, cy + dh))
 
 
-def _agrandir(image, zone, large, couleur):
-    """Une zone agrandie, avec un filet autour de ce qui a changé."""
+def _agrandir(image, zone, large, couleur=None):
+    """Une zone agrandie. `couleur` : un filet autour de ce qui a changé."""
     cadre = _cadrer(zone, image)
     morceau = image.crop(cadre)
     echelle = large / morceau.width
     morceau = morceau.resize((large, max(1, round(morceau.height * echelle))),
                              Image.Resampling.LANCZOS)
+    if couleur is None:
+        return morceau
     l, h = image.size
     coins = [round((v * cote - origine) * echelle) for v, cote, origine in
              zip(zone, (l, h, l, h), (cadre[0], cadre[1]) * 2)]
@@ -209,7 +217,7 @@ def _agrandir(image, zone, large, couleur):
     return morceau
 
 
-def zooms(avant, apres, zones) -> bytes:
+def zooms(avant, apres, zones, cadres=True) -> bytes:
     """Les corrections agrandies, une par ligne, dans l'ordre de la page.
 
     S'il y en a trop pour une image, les plus grandes passent d'abord.
@@ -217,7 +225,8 @@ def zooms(avant, apres, zones) -> bytes:
     choix = sorted(zones, key=lambda z: (z[0] - z[2]) * (z[3] - z[1]))[:ZOOMS_MAX]
     choix.sort(key=lambda z: (z[1], z[0]))
     large = 760
-    lignes = [(_agrandir(avant, z, large, ROUGE), _agrandir(apres, z, large, VERT))
+    rouge, vert = (ROUGE, VERT) if cadres else (None, None)
+    lignes = [(_agrandir(avant, z, large, rouge), _agrandir(apres, z, large, vert))
               for z in choix]
 
     haut = BANDEAU + sum(max(c.height for c in paire) + ECART

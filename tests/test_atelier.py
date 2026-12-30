@@ -29,7 +29,7 @@ storage.DATA_DIR = tempfile.mkdtemp(prefix="atelier-")
 
 from bot import config  # noqa: E402
 from bot.atelier import chaine, formulaires, image, pages, vues  # noqa: E402
-from bot.atelier import droits  # noqa: E402
+from bot.atelier import comparaison, droits  # noqa: E402
 from bot.cogs import atelier as cog_atelier  # noqa: E402
 from bot.cogs import presence  # noqa: E402
 from bot.site import SiteData, expand_chapters  # noqa: E402
@@ -409,6 +409,13 @@ def tester_logique():
             pages.apparier(["image.png"] * 2, ["unknown.png"] * 2) == {0: 0, 1: 1})
     verifie("rien à relier : rien d'inventé",
             pages.apparier(avant, ["couverture.png"]) == {})
+    f = {"lots": [{"e": e, "m": 1, "a": i, "n": n} for i, (e, n) in enumerate(
+        [("edit", "01.png"), ("edit", "02.png"), ("edit", "05.png"),
+         ("qcheck", "05.png"), ("qcheck", "03.png"), ("qcheck", "credits.png")])]}
+    verifie("toutes les pages envoyées, dans l'ordre, même d'un seul côté",
+            [tuple(x and x["n"] for x in p) for p in pages.planches(f)]
+            == [("01.png", None), ("02.png", None), (None, "03.png"),
+                ("05.png", "05.png"), (None, "credits.png")])
 
     f = {"cle": "x:2", "manga": "x", "chapitre": "2", "pages": 20,
          "etapes": {"pages": {"par": 1}}, "avancement": {"pages": 17, "clean": 14}}
@@ -444,6 +451,21 @@ def tester_image():
         rendu = Image.open(io.BytesIO(octets))
         verifie(f"image « {nom} » lisible et sous 8 Mo",
                 rendu.width > 1000 and len(octets) < 8_000_000)
+
+    def carres(octets):
+        """Des pixels franchement rouges, sous le bandeau."""
+        im = Image.open(io.BytesIO(octets)).convert("RGB")
+        im = im.crop((0, image.BANDEAU + 4, im.width, im.height))
+        return any(r > 200 and v < 110 and b < 110 for _, (r, v, b)
+                   in im.getcolors(im.width * im.height))
+
+    octets = planche(3, "Je t'avait"), planche(3, "Je t'avais")
+    verifie("avec ou sans les carrés, en page entière comme en zoom",
+            [carres(comparaison.rendre(*octets, mode).image) for mode in "pzPZ"]
+            == [True, True, False, False])
+    verifie("une page envoyée d'un seul côté se dessine quand même",
+            comparaison.rendre(octets[0], None, "p").corrections == 0
+            and comparaison.rendre(None, octets[1], "Z").image)
     bord = [(0.0, 0.0, 0.03, 0.02), (0.97, 0.98, 1.0, 1.0)]
     verifie("une correction dans un coin ne casse rien",
             len(image.zooms(a, b, bord)) > 0)
@@ -622,16 +644,29 @@ async def tester_parcours():
             and len(pages.version(fiche, "edit")) == 20)
     await s.clic(s.zed, f"fab:voir::{cle}", message)
     montre = fil.messages[-1]
-    verifie("avant/après montré dans le fil : 2 pages changées sur 20",
-            "**2** pages changées sur 20" in textes_de(montre.view))
-    verifie("… la page redéposée à l'identique est mise de côté",
-            "1 page(s) sans changement" in textes_de(montre.view))
-    verifie("… une image est jointe", montre.fichier is not None)
-    verifie("… la première est la page 7", "Page 7" in textes_de(montre.view))
-    i = await s.clic(s.lecteur, f"fab:page:1p:{cle}", montre)
+    verifie("avant/après montré dans le fil : les 20 pages, dont 2 corrigées",
+            "**20** pages · **2** corrigées" in textes_de(montre.view))
+    verifie("… on commence à la page 1, même sans version d'après",
+            "Page 1 · pas de version d'après" in textes_de(montre.view)
+            and montre.fichier is not None)
+    menu = next(x for x in montre.view.walk_children()
+                if isinstance(x, discord.ui.Select))
+    verifie("… le menu liste tout et marque les corrigées",
+            [o.label for o in menu.options if "corrigée" in o.label]
+            == ["Page 7 · corrigée", "Page 12 · corrigée"] and len(menu.options) == 20)
+    i = await s.clic(s.lecteur, f"fab:page:11p:{cle}", montre)
     verifie("n'importe qui peut tourner la page",
-            "Page 12" in i.dit and i.fichier is not None)
-    i = await s.clic(s.zed, f"fab:aller:z:{cle}", valeurs=["0"])
+            "Page 12 · 1 correction" in i.dit and i.fichier is not None)
+    verifie("… avec un bouton pour enlever les carrés",
+            boutons_de(i.vue).get(f"fab:page:11P:{cle}") == "Sans les carrés")
+    i = await s.clic(s.lecteur, f"fab:page:11P:{cle}", montre)
+    verifie("sans les carrés : ça tient d'une page à l'autre, et au zoom",
+            boutons_de(i.vue).get(f"fab:page:11p:{cle}") == "Avec les carrés"
+            and {f"fab:page:12P:{cle}", f"fab:page:11Z:{cle}"} <= set(boutons_de(i.vue)))
+    i = await s.clic(s.lecteur, f"fab:page:12P:{cle}", montre)
+    verifie("une page renvoyée telle quelle est dite identique",
+            "Page 13 · identique" in i.dit)
+    i = await s.clic(s.zed, f"fab:aller:z:{cle}", valeurs=["6"])
     verifie("le menu saute à une page", "Page 7" in i.dit)
     verifie("comparaison retenue : pas de nouveau calcul",
             len(fiche["ecarts"]) == 3)
@@ -655,7 +690,7 @@ async def tester_parcours():
     await s.clic(s.zed, f"fab:voir::{cle}", message)
     vu = textes_de(fil.messages[-1].view)
     verifie("avant/après : 3 pages, sans les échanges de l'équipe",
-            "**3** pages changées" in vu and "contresens" not in vu)
+            "**3** corrigées" in vu and "contresens" not in vu)
     verifie("… et l'ancien affichage a laissé la place", montre not in fil.messages)
     verifie("un renvoi ne réveille pas les lecteurs",
             len(s.public.messages) == nb_public)
@@ -690,7 +725,7 @@ async def tester_parcours():
     verifie("/avant_apres marche encore après la sortie", "J'ai déjà les pages" in i.dit)
     await s.clic(s.chef, f"fab:montrer::{cle}", salon=s.equipe)
     verifie("… et peut se montrer dans un autre salon",
-            "**3** pages changées" in textes_de(s.equipe.messages[-1].view))
+            "**3** corrigées" in textes_de(s.equipe.messages[-1].view))
     i = await s.clic(s.zed, f"fab:prendre:qcheck:{cle}", message)
     verifie("un vieux bouton répond sans rien casser", "déjà fait" in i.dit)
 
@@ -942,12 +977,12 @@ async def tester_avant_apres():
     i = await s.clic(s.chef, f"fab:montrer::{cle}", dernier())
     montre = dernier()
     verifie("« Montrer à tous » : un message public, avec l'image",
-            "**2** pages changées sur 12" in textes_de(montre.view)
+            "**12** pages · **2** corrigées" in textes_de(montre.view)
             and montre.fichier is not None and montre.author is s.guild.me)
     verifie("… en page entière d'abord", f"fab:page:0z:{cle}" in boutons_de(montre.view))
     verifie("… et il ne reste que lui", du_bot() == [montre])
-    i2 = await s.clic(s.lecteur, f"fab:page:1p:{cle}", montre)
-    verifie("un lecteur peut le feuilleter", "Page 9" in i2.dit)
+    i2 = await s.clic(s.lecteur, f"fab:page:8p:{cle}", montre)
+    verifie("un lecteur peut le feuilleter", "Page 9 · 1 correction" in i2.dit)
     i2 = await s.clic(s.lecteur, f"fab:recommencer::{cle}", montre)
     verifie("… mais rien d'autre", "réservé à l'équipe" in i2.dit
             and len(dossier["lots"]) == 24)
@@ -964,11 +999,17 @@ async def tester_avant_apres():
     verifie("les mêmes pages qui reviennent : c'est l'après, même sans cliquer",
             [len(pages.version(d258, e)) for e in pages.VERSIONS] == [4, 4]
             and "👉 **2. L'après**" in textes_de(dernier().view))
-    i = await s.clic(s.chef, f"fab:montrer::{cle258}", dernier())
-    verifie("aucune page changée : le bot le dit, à toi seul",
-            "Aucune différence" in i.dit and montre in mien.messages)
+    await s.clic(s.chef, f"fab:montrer::{cle258}", dernier())
+    verifie("aucune page corrigée : elles se montrent quand même",
+            "**4** pages · aucune différence" in textes_de(dernier().view)
+            and montre in mien.messages)
+    mien.messages.remove(perdu := await mien.fetch_message(d258["lots"][0]["m"]))
+    i = await s.clic(s.chef, f"fab:page:1p:{cle258}", dernier())
+    verifie("une page introuvable : dit, sans bloquer les autres",
+            "supprimée de la conversation" in i.dit
+            and f"fab:page:2p:{cle258}" in boutons_de(i.vue))
     await s.cog.on_raw_message_delete(SimpleNamespace(
-        channel_id=mien.id, message_id=d258["lots"][0]["m"]))
+        channel_id=mien.id, message_id=perdu.id))
     verifie("un envoi supprimé ne compte plus", not pages.version(d258, "edit"))
 
     # ── Y revenir ──
@@ -982,7 +1023,7 @@ async def tester_avant_apres():
     await s.deposer(s.chef, mien, ("03.png", planche(3, "Je t'avais")))
     await s.clic(s.chef, f"fab:montrer::{cle}", dernier())
     verifie("ajouter une page à l'après, puis remontrer",
-            "**3** pages changées sur 12" in textes_de(dernier().view)
+            "**12** pages · **3** corrigées" in textes_de(dernier().view)
             and montre not in mien.messages)
     await s.clic(s.chef, f"fab:recommencer::{cle}", salon=mien)
     verifie("recommencer repart de l'avant", not s.cog.dossier(cle)["lots"]
@@ -1147,7 +1188,7 @@ async def tester_migration():
     await s.clic(s.zed, "fab:voir::catenaccio:112", message)
     vu = textes_de(fil.messages[-1].view)
     verifie("avant/après sur un chapitre d'avant la refonte",
-            "**1** page changée sur 3" in vu and "Page 2" in vu)
+            "**3** pages · **1** corrigée" in vu and "Page 1" in vu)
     avant = json.dumps(s.cog._store.data, sort_keys=True)
     s.cog = cog_atelier.Atelier(s.bot)
     verifie("migration : ne se rejoue pas au redémarrage",

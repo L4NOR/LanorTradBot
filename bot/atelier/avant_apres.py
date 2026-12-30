@@ -255,10 +255,10 @@ class AvantApres:
     async def montrer_a_tous(self, interaction, fiche, salon):
         guild, membre = self._membre(interaction)
         await self._patienter(interaction)
-        resultat = await self.comparer(guild, fiche)
-        if not resultat.changees:
-            return await self._dire(interaction, self._rien_a_montrer(fiche, resultat))
-        vue, fichier = await self._page_comparee(guild, fiche, resultat, 0, "p")
+        planches = await self.comparer(guild, fiche)
+        if not _comparables(planches):
+            return await self._dire(interaction, self._rien_a_montrer(planches))
+        vue, fichier = await self._page_comparee(guild, fiche, planches, 0, "p")
         try:
             message = await salon.send(
                 view=vue, allowed_mentions=discord.AllowedMentions.none(),
@@ -285,44 +285,34 @@ class AvantApres:
         """Une autre page. Ouvert à tous ceux qui voient le message."""
         guild = interaction.guild
         await interaction.response.defer()
-        resultat = await self.comparer(guild, fiche)
-        if not resultat.changees:
-            return await self._dire(interaction, self._rien_a_montrer(fiche, resultat))
-        index = max(0, min(index, len(resultat.changees) - 1))
-        vue, fichier = await self._page_comparee(guild, fiche, resultat, index, mode)
+        planches = await self.comparer(guild, fiche)
+        if not _comparables(planches):
+            return await self._dire(interaction, self._rien_a_montrer(planches))
+        index = max(0, min(index, len(planches) - 1))
+        vue, fichier = await self._page_comparee(guild, fiche, planches, index, mode)
         await interaction.edit_original_response(
             view=vue, attachments=[fichier] if fichier else [])
 
-    async def _page_comparee(self, guild, fiche, resultat, index, mode):
-        paire = resultat.changees[index]
+    async def _page_comparee(self, guild, fiche, planches, index, mode):
         try:
-            image, nb, totale = await self.dessiner(guild, fiche, paire, mode)
+            dessin = await self.dessiner(guild, fiche, planches[index], mode)
         except (LookupError, OSError, ValueError):
-            return vues.message(
-                f"❌ {pages.nom_page(fiche, paire[0])} a été supprimée de la "
-                "conversation.",
-                vues.bouton("page", f"{index + 1}{mode}", fiche["cle"],
-                            "Page suivante", "▶️",
-                            actif=index + 1 < len(resultat.changees))), None
-        return (vues.comparaison_vue(fiche, resultat, index, mode, nb, totale),
-                discord.File(io.BytesIO(image), filename=vues.IMAGE))
+            dessin = None               # supprimée, ou fichier abîmé
+        return (vues.comparaison_vue(fiche, planches, index, mode, dessin),
+                dessin and discord.File(io.BytesIO(dessin.image),
+                                        filename=vues.IMAGE))
 
     @staticmethod
-    def _rien_a_montrer(fiche, resultat) -> str:
+    def _rien_a_montrer(planches) -> str:
         """Pourquoi il n'y a rien à montrer, et ce qu'il faut faire."""
-        if not pages.version(fiche, AVANT) or not pages.version(fiche, APRES):
+        apres = [p.apres for p in planches if p.apres]
+        if not apres or len(apres) == len(planches):
             return ("Il me manque l'avant ou l'après : les pages ont dû être "
                     "supprimées. Relance `/avant_apres`.")
-        if resultat.seules:
-            noms = ", ".join(f"`{vues.couper(x['n'], 60)}`"
-                             for x in resultat.seules[:5])
-            return (f"Je n'arrive pas à relier {noms} aux pages d'avant. Garde "
-                    "le même nom de fichier (ou au moins le même numéro de "
-                    "page) et renvoie-les.")
-        if resultat.illisibles:
-            return "Je ne retrouve plus ces pages : elles ont été supprimées."
-        return (f"Aucune différence : les {resultat.identiques} page(s) d'après "
-                "sont identiques à celles d'avant.")
+        noms = ", ".join(f"`{vues.couper(x['n'], 60)}`" for x in apres[:5])
+        return (f"Je n'arrive pas à relier {noms} aux pages d'avant. Garde le "
+                "même nom de fichier (ou au moins le même numéro de page) et "
+                "renvoie-les.")
 
     # ─────────────────────────────────────────────
     async def _relire(self, guild, fiche):
@@ -336,3 +326,8 @@ class AvantApres:
     async def _patienter(interaction):
         if not interaction.response.is_done():
             await interaction.response.defer(ephemeral=True, thinking=True)
+
+
+def _comparables(planches) -> bool:
+    """Au moins une page a ses deux versions."""
+    return any(p.avant and p.apres for p in planches)

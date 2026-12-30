@@ -3,8 +3,7 @@ L'avant/après du Q-check
 =========================
 Le bot ne stocke aucune page : elles sont là où on les a déposées (le fil
 du chapitre, ou un autre avec `/avant_apres`), et Discord les garde même
-quand le fil est fermé. On va les relire à la demande, on les compare, on
-montre celles qui ont changé.
+quand le fil est fermé. On va les relire à la demande et on les compare.
 
 La première ouverture compare tout le chapitre (quelques secondes) ; le
 résultat est retenu sur la fiche, les suivantes sont immédiates.
@@ -26,23 +25,42 @@ EN_MEME_TEMPS = 2
 IMAGES_GARDEES = 16
 
 
-class Resultat(NamedTuple):
-    changees: list              # [(page avant, page après)]
-    identiques: int             # redéposées telles quelles
-    illisibles: int             # supprimées du fil, ou fichier abîmé
-    seules: list                # corrigées, mais sans version d'avant
+class Planche(NamedTuple):
+    """Une page du chapitre, telle qu'on l'a reçue avant et après."""
+    avant: dict                 # None : pas envoyée
+    apres: dict                 # None : pas envoyée
+    part: float = None          # ce qui a changé ; None : pas comparable
+
+    @property
+    def corrigee(self) -> bool:
+        return bool(self.part)
 
 
-def rendre(octets_avant, octets_apres, mode) -> tuple:
-    """(image, nombre de corrections, toute la page a changé ?). Bloquant."""
+class Dessin(NamedTuple):
+    image: bytes
+    corrections: int
+    totale: bool                # toute la page a changé
+
+
+def rendre(octets_avant, octets_apres, mode) -> Dessin:
+    """L'image d'une page. Bloquant.
+
+    `mode` : « p » la page entière, « z » un zoom sur les corrections. En
+    majuscule, sans les carrés.
+    """
     # Importé ici : sans Pillow, l'atelier tourne et seul l'avant/après manque.
     from bot.atelier import image
-    avant, apres = image.ouvrir(octets_avant), image.ouvrir(octets_apres)
-    ecart = image.ecart(avant, apres)
+    avant, apres = (o and image.ouvrir(o) for o in (octets_avant, octets_apres))
+    if avant is None or apres is None:
+        return Dessin(image.cote_a_cote(avant, apres), 0, False)
+    ecart, cadres = image.ecart(avant, apres), mode.islower()
     if ecart.totale or ecart.identique:
-        return image.cote_a_cote(avant, apres), len(ecart.zones), ecart.totale
-    dessin = image.zooms if mode == "z" else image.cote_a_cote
-    return dessin(avant, apres, ecart.zones), len(ecart.zones), False
+        dessin = image.cote_a_cote(avant, apres)
+    elif mode.lower() == "z":
+        dessin = image.zooms(avant, apres, ecart.zones, cadres)
+    else:
+        dessin = image.cote_a_cote(avant, apres, ecart.zones if cadres else ())
+    return Dessin(dessin, len(ecart.zones), ecart.totale)
 
 
 def mesurer(octets_avant, octets_apres) -> float:
@@ -89,14 +107,14 @@ class Comparaison:
                 log.info("Page %s illisible : %s", lot["n"], e)
         return octets
 
-    async def comparer(self, guild, fiche) -> Resultat:
-        """Les pages que le Q-check a changées."""
+    async def comparer(self, guild, fiche) -> list:
+        """Toutes les pages envoyées : [Planche], dans l'ordre de lecture."""
         fil = await self.fil(guild, fiche)
         if fil is not None:
             await self.relire_fil(fil, fiche)
-        paires, seules = pages.paires_qcheck(fiche)
+        planches = pages.planches(fiche)
         ecarts = fiche.setdefault("ecarts", {})
-        a_mesurer = [p for p in paires if _cle(p) not in ecarts]
+        a_mesurer = [p for p in planches if all(p) and _cle(p) not in ecarts]
 
         if a_mesurer:
             messages, lieux = {}, {}
@@ -117,13 +135,11 @@ class Comparaison:
             await asyncio.gather(*(une(p) for p in a_mesurer))
             self.sauver()
 
-        lues = [p for p in paires if _cle(p) in ecarts]
-        changees = [p for p in lues if ecarts[_cle(p)] > 0]
-        return Resultat(changees, len(lues) - len(changees),
-                        len(paires) - len(lues), seules)
+        return [Planche(*p, ecarts.get(_cle(p))) for p in planches]
 
-    async def dessiner(self, guild, fiche, paire, mode) -> tuple:
+    async def dessiner(self, guild, fiche, planche, mode) -> Dessin:
         """L'image d'une page, avant et après. Lève LookupError si introuvable."""
+        paire = planche[:2]
         if self._images is None:
             self._images = collections.OrderedDict()
         cle = (_cle(paire), mode)
@@ -131,11 +147,12 @@ class Comparaison:
             self._images.move_to_end(cle)
             return self._images[cle]
         fil = await self.fil(guild, fiche)
-        lu = await self._telecharger(guild, fil, paire)
-        if len(lu) < 2:
+        envoyees = [x for x in paire if x]
+        lu = await self._telecharger(guild, fil, envoyees)
+        if len(lu) < len(envoyees):
             raise LookupError("page introuvable dans le fil")
         dessin = await asyncio.to_thread(
-            rendre, *(lu[x["a"]] for x in paire), mode)
+            rendre, *(x and lu[x["a"]] for x in paire), mode)
         self._images[cle] = dessin
         while len(self._images) > IMAGES_GARDEES:
             self._images.popitem(last=False)
@@ -174,7 +191,7 @@ class Comparaison:
 
 
 def _cle(paire) -> str:
-    return f"{paire[0]['a']}-{paire[1]['a']}"
+    return "-".join(str(x["a"]) if x else "" for x in paire)
 
 
 def images_de(message) -> list:

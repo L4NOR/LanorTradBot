@@ -128,11 +128,12 @@ veut, qu'il y ait une fiche ou non :
 2. il demande l'*après* : pareil, avec les mêmes noms de fichier (à défaut, le
    même numéro de page). Les pages corrigées suffisent ;
 3. **👁️ Montrer à tous** poste l'avant/après au même endroit. Tous ceux qui voient
-   le message peuvent tourner les pages et zoomer.
+   le message peuvent tourner les pages, zoomer, et afficher ou non les carrés
+   rouges et verts autour des corrections.
 
-Seules les pages qui ont vraiment changé sont montrées, corrections encadrées ;
-une page simplement réexportée est mise de côté. Un même fil peut servir à
-plusieurs chapitres.
+Toutes les pages envoyées sont montrées, dans l'ordre. Le menu marque celles qui
+ont été corrigées ; une page simplement réexportée est dite identique. Un même
+fil peut servir à plusieurs chapitres.
 
 Dans le fil d'une fiche, rien à demander : ce que dépose l'edit est l'*avant*, ce
 qui arrive une fois le Q-check commencé est l'*après*, et le bouton **🔍 Avant /

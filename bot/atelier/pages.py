@@ -235,13 +235,30 @@ def oublier(fiche, message_id) -> int:
 # L'avant/après
 # ═══════════════════════════════════════════════════════
 
-def paires_qcheck(fiche) -> tuple:
-    """([(page avant, page après)], [pages corrigées sans équivalent])."""
-    avant, apres = version(fiche, "edit"), version(fiche, "qcheck")
+def planches(fiche) -> list:
+    """[(avant, après)] : tout ce qui a été envoyé, dans l'ordre de lecture.
+
+    None du côté où la page n'a pas été envoyée.
+    """
+    avant, apres = (version(fiche, e) for e in VERSIONS)
     liens = apparier([x["n"] for x in avant], [x["n"] for x in apres])
-    paires = sorted(((i, j) for j, i in liens.items()))
-    return ([(avant[i], apres[j]) for i, j in paires],
-            [x for j, x in enumerate(apres) if j not in liens])
+    corrigees = {i: apres[j] for j, i in liens.items()}
+    suite = [(lot, corrigees.get(i)) for i, lot in enumerate(avant)]
+
+    colonne = _colonne([x["n"] for x in avant])
+    for j, lot in enumerate(apres):
+        if j in liens:
+            continue
+        # Une page ajoutée se glisse à son numéro, sinon elle va à la fin.
+        n = numero(lot["n"], colonne)
+        place = len(suite)
+        for k, (a, b) in enumerate(suite):
+            autre = numero((a or b)["n"], colonne)
+            if n is not None and autre is not None and autre > n:
+                place = k
+                break
+        suite.insert(place, (None, lot))
+    return suite
 
 
 def nom_page(fiche, lot) -> str:
