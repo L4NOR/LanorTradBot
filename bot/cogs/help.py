@@ -194,8 +194,8 @@ def liste_embed(guild, member, *, avec_guide: bool = False) -> discord.Embed:
             value=(
                 "`/a_faire` — ce qui t'attend, et ➕ pour ajouter des chapitres\n"
                 "`/chapitre` — retrouver une fiche, ou en ouvrir une\n"
-                "`/avant_apres` — mettre et comparer les pages d'avant et "
-                "d'après le Q-check\n"
+                "`/avant_apres` — dépose l'avant, puis l'après du Q-check : le "
+                "bot montre les différences à tous\n"
                 "*Le reste se passe sur la fiche : une ligne par étape, un "
                 "bouton en face. Glisse tes pages dans le fil, puis "
                 "« C'est fini ».*"

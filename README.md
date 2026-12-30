@@ -113,27 +113,30 @@ face. Tout le parcours tient en trois gestes :
 |---|---|
 | `/a_faire` | ce qui t'attend, tout ce qui est en cours, ce qui est fait d'avance |
 | `/chapitre <série> <numéro>` | ouvre un chapitre, ou retrouve sa fiche |
-| `/avant_apres <série> <numéro>` | met et compare les pages d'avant et d'après le Q-check |
+| `/avant_apres <série> <numéro>` | on dépose l'avant, puis l'après : le bot les montre à tous |
 | `/atelier_site` | (staff) régénère `atelier.js` et l'envoie dans le dépôt du site |
 
 Ce qui sert rarement est dans le menu **⋯ Autre chose** : dire où on en est,
 plus de temps, rendre l'étape, fixer la sortie visée, et pour le staff
 corriger ou supprimer la fiche. Chacun n'y voit que ce qu'il peut faire.
 
-**L'avant/après du Q-check.** Deux façons de mettre les pages :
+**L'avant/après du Q-check.** `/avant_apres`, dans le fil ou le salon qu'on
+veut, qu'il y ait une fiche ou non :
 
-- `/avant_apres` dans n'importe quel fil, même un fil fait à la main pour
-  plusieurs chapitres. On clique sur **📤 Mettre l'avant** ou **📤 Mettre
-  l'après**, puis on envoie les images dans ce fil, dix par message. Le choix
-  tient une demi-heure après le dernier envoi, pour la personne qui a cliqué.
-- Dans le fil du chapitre, sans rien cliquer : ce que l'edit dépose est
-  l'*avant*, ce qui arrive une fois le Q-check commencé est l'*après*.
+1. le bot demande l'*avant* : on glisse les pages dans la conversation, dix par
+   message, puis **✅ L'avant est complet** ;
+2. il demande l'*après* : pareil, avec les mêmes noms de fichier (à défaut, le
+   même numéro de page). Les pages corrigées suffisent ;
+3. **👁️ Montrer à tous** poste l'avant/après au même endroit. Tous ceux qui voient
+   le message peuvent tourner les pages et zoomer.
 
-Pour l'après, les pages corrigées suffisent, avec le même nom de fichier (à
-défaut, le même numéro de page). Le bouton **🔍 Avant / après** ouvre alors les pages qui
-ont vraiment changé, une par une, avec les corrections encadrées et agrandies ;
-une page simplement réexportée est mise de côté. Ça marche encore après la
-sortie, tant que les messages du fil existent.
+Seules les pages qui ont vraiment changé sont montrées, corrections encadrées ;
+une page simplement réexportée est mise de côté. Un même fil peut servir à
+plusieurs chapitres.
+
+Dans le fil d'une fiche, rien à demander : ce que dépose l'edit est l'*avant*, ce
+qui arrive une fois le Q-check commencé est l'*après*, et le bouton **🔍 Avant /
+après** les montre dans le fil.
 
 Le bot n'enregistre aucune page : il relit celles du fil quand on demande la
 comparaison. Un fil supprimé emporte donc ses pages. Un dépôt rangé sous la mauvaise étape se corrige au bouton, sous
@@ -242,7 +245,8 @@ bot/
 │   ├── droits.py       qui peut faire quoi
 │   ├── vues.py         la fiche, /a_faire, l'avant/après à l'écran
 │   ├── formulaires.py  les formulaires
-│   ├── comparaison.py  l'avant/après du Q-check
+│   ├── avant_apres.py  /avant_apres : déposer, puis montrer à tous
+│   ├── comparaison.py  relire et comparer les pages
 │   ├── relances.py     échéances et rappels
 │   ├── suivi.py        le suivi public
 │   └── pont.py         l'envoi vers le site

@@ -22,6 +22,9 @@ import re
 import time
 import unicodedata
 
+# Les deux étapes qu'on compare : l'avant, puis l'après.
+VERSIONS = ("edit", "qcheck")
+
 EXTENSIONS = ("png", "jpg", "jpeg", "webp", "gif")
 ARCHIVES = ("zip", "rar", "7z", "pdf", "cbz", "cbr")
 
@@ -202,6 +205,12 @@ def ajouter(fiche, message_id, fichiers, etapes, par, le=None, salon=None):
         if piece not in connus:
             lots.append({"e": etape, "m": message_id, "a": piece, "n": nom,
                          "le": le or time.time(), "par": par, **ailleurs})
+
+
+def deja_la(fiche, etape, noms) -> bool:
+    """La plupart de ces fichiers sont-ils déjà rangés sous cette étape ?"""
+    connus = {racine(x["n"]) for x in version(fiche, etape)} - _ANONYMES
+    return 2 * sum(racine(n) in connus for n in noms) > len(noms)
 
 
 def reclasser(fiche, premier, dernier, etape) -> int:

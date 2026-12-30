@@ -460,41 +460,41 @@ def avance_vue(stock, membre) -> ui.LayoutView:
 IMAGE = "avant-apres.jpg"
 
 
-# Les deux versions qu'on compare, sous l'étape où leurs pages sont rangées.
-VERSIONS = {"edit": "Avant Q-check", "qcheck": "Après Q-check"}
-METTRE = {"edit": "Mettre l'avant", "qcheck": "Mettre l'après"}
+def rangee(*boutons) -> ui.View:
+    """Des boutons sous un message ordinaire."""
+    vue = ui.View(timeout=None)
+    for b in boutons:
+        vue.add_item(b)
+    return vue
 
 
-def bouton_mettre(fiche, etape, style=Style.primary) -> ui.Button:
-    return bouton("poser", etape, fiche["cle"], METTRE[etape], "📤", style)
+def depot_vue(fiche, version) -> ui.LayoutView:
+    """Ce qu'il faut envoyer maintenant, et ce qui est déjà arrivé."""
+    cle, lignes = fiche["cle"], []
+    nb = {e: len(pages.version(fiche, e)) for e in pages.VERSIONS}
+    for rang, (etape, nom) in enumerate(zip(pages.VERSIONS, ("L'avant", "L'après")), 1):
+        signe = "👉" if etape == version else "✅" if nb[etape] else "⬜"
+        ligne = f"{signe} **{rang}. {nom}**"
+        if nb[etape]:
+            ligne += f" · {nb[etape]} page{'s' if nb[etape] > 1 else ''}"
+        lignes.append(ligne)
 
-
-def bouton_suivant(suivante) -> ui.Button:
-    return bouton("panneau", "", suivante["cle"],
-                  f"Passer au {suivante['chapitre']}", "⏭️")
-
-
-def pages_vue(fiche, mot="", suivante=None) -> ui.LayoutView:
-    """Ce que le bot a de chaque version, et de quoi mettre le reste."""
-    nb = {e: len(pages.version(fiche, e)) for e in VERSIONS}
-    etat = "\n".join(
-        f"{'✅' if nb[e] else '⬜'} **{nom}** · "
-        + (f"{nb[e]} page{'s' if nb[e] > 1 else ''}" if nb[e] else "aucune page")
-        for e, nom in VERSIONS.items())
-    boutons = [bouton_mettre(fiche, e, Style.secondary if nb[e] else Style.primary)
-               for e in VERSIONS]
-    if all(nb.values()):
-        boutons.append(bouton("voir", "", fiche["cle"], "Comparer", "🔍",
-                              Style.success))
-    if suivante is not None:
-        boutons.append(bouton_suivant(suivante))
+    if version == "edit":
+        consigne = ("Envoie ici les pages **avant** le Q-check, dix par message.")
+        suite = bouton("suite", "", cle, "L'avant est complet", "✅",
+                       Style.success, actif=nb["edit"] > 0)
+    else:
+        consigne = ("Envoie ici les pages **après** le Q-check, avec les mêmes "
+                    "noms de fichier. Seulement les pages corrigées, ou toutes.")
+        suite = bouton("montrer", "", cle, "Montrer à tous", "👁️",
+                       Style.success, actif=nb["qcheck"] > 0)
+    boutons = [suite]
+    if any(nb.values()):
+        boutons.append(bouton("recommencer", "", cle, "Recommencer", "🔄"))
     return _page(
-        ui.TextDisplay(f"## 🔍 Avant / après Q-check\n**{chaine.titre(fiche)}**"),
-        ui.TextDisplay(etat + (f"\n\n{mot}" if mot else "")),
-        ui.Separator(),
-        ui.TextDisplay("Clique sur la version que tu veux mettre, puis envoie "
-                       "les images dans la conversation, dix par message."),
-        ui.ActionRow(*boutons))
+        ui.TextDisplay(f"## 📥 Avant / après\n**{chaine.titre(fiche)}**"),
+        ui.TextDisplay("\n".join(lignes)), ui.Separator(),
+        ui.TextDisplay(consigne), ui.ActionRow(*boutons))
 
 
 def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.LayoutView:
@@ -504,8 +504,9 @@ def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.Layout
     tete = (f"## 🔍 Avant / après Q-check\n**{chaine.titre(fiche)}** · "
             f"**{nb}** page{'s' if nb > 1 else ''} changée"
             f"{'s' if nb > 1 else ''}")
-    if pages.total(fiche):
-        tete += f" sur {pages.total(fiche)}"
+    total = pages.total(fiche) or len(pages.version(fiche, "edit"))
+    if total >= nb:
+        tete += f" sur {total}"
 
     detail = f"### {pages.nom_page(fiche, paires[index][0])}"
     if totale:
@@ -524,8 +525,7 @@ def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.Layout
                    actif=index < nb - 1),
             bouton("page", f"{index}{'p' if mode == 'z' else 'z'}", cle,
                    "Page entière" if mode == "z" else "Zoom",
-                   "🖼️" if mode == "z" else "🔎", actif=not totale),
-            bouton("panneau", "", cle, "Pages", "📤"))]
+                   "🖼️" if mode == "z" else "🔎", actif=not totale))]
 
     if nb > 1:
         # Un menu tient 25 lignes : on montre celles autour de la page ouverte.
@@ -538,24 +538,15 @@ def comparaison_vue(fiche, resultat, index, mode, nb_zones, totale) -> ui.Layout
                 default=i == index)
                 for i, (avant, _) in list(enumerate(paires))[debut:debut + 25]])))
 
-    notes = [r["motif"] for r in fiche.get("retours") or []
-             if r.get("de") in ("qcheck", "sortie") and r.get("motif")]
-    notes += [((fiche.get("etapes") or {}).get("qcheck") or {}).get("note")]
-    notes = [n for n in notes if n]
-    pied = []
-    if notes:
-        pied.append("**Ce qu'a dit le Q-check**\n"
-                    + "\n".join(f"> {couper(n, 300)}" for n in notes[-3:]))
+    # Tout le monde voit ce message : rien des échanges de l'équipe ici.
     petits = []
     if resultat.identiques:
-        petits.append(f"{resultat.identiques} page(s) redéposée(s) sans changement")
+        petits.append(f"{resultat.identiques} page(s) sans changement")
     if resultat.seules:
         noms = ", ".join(couper(x["n"], 30) for x in resultat.seules[:5])
         petits.append(f"sans version d'avant : {noms}")
     if resultat.illisibles:
-        petits.append(f"{resultat.illisibles} page(s) introuvable(s) dans le fil")
+        petits.append(f"{resultat.illisibles} page(s) supprimée(s) depuis")
     if petits:
-        pied.append("-# " + " · ".join(petits))
-    if pied:
-        elements += [ui.Separator(), ui.TextDisplay("\n".join(pied))]
+        elements.append(ui.TextDisplay("-# " + " · ".join(petits)))
     return _page(*elements)
