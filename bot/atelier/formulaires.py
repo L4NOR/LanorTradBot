@@ -265,13 +265,16 @@ class Replacer(_Formulaire):
 class Ouvrir(_Formulaire):
     """/chapitre sur un chapitre qui n'a pas encore de fiche."""
 
-    def __init__(self, manga, chapitre, avance=None):
+    def __init__(self, manga, chapitre, avance=None, publie=False):
         super().__init__(f"Nouveau — {MANGAS[manga]['name']} {chapitre}")
         self.manga, self.chapitre = manga, chapitre
         texte = "Pas encore de fiche pour ce chapitre : **Envoyer** l'ouvre."
         if avance and avance.get("fait") not in (None, "pages"):
             texte += (f"\n📦 Il est d'avance ({chaine.NOMS[avance['fait']]} "
                       "fait) : la fiche démarrera à la bonne étape.")
+        if publie:
+            texte += ("\n⚠️ Il est **déjà sur le site**. N'envoie que pour le "
+                      "refaire.")
         self.add_item(ui.TextDisplay(texte))
         self.pages = _champ("Combien de pages ?", maximum=3, exemple="20",
                             aide="Facultatif : sinon le bot compte les raws")
@@ -294,38 +297,48 @@ class Ouvrir(_Formulaire):
             lien=self.lien.component.value.strip() or None)
 
 
-class Avance(_Formulaire):
-    """Des chapitres déjà avancés, sans ouvrir une fiche pour chacun."""
+class Ajouter(_Formulaire):
+    """Un ou plusieurs chapitres, en cours ou d'avance."""
 
-    def __init__(self):
-        super().__init__("Des chapitres d'avance")
+    def __init__(self, en_cours=True):
+        super().__init__("Ajouter des chapitres")
         self.serie = _liste("La série", options_series())
-        self.du = _champ("Du chapitre", requis=True, maximum=12, exemple="248")
-        self.au = _champ("Au chapitre", maximum=12, exemple="293",
-                         aide="Vide : un seul chapitre")
+        self.chapitres = _champ("Quels chapitres ?", requis=True, maximum=60,
+                                exemple="260, ou 260-262, ou 260, 261")
         self.fait = _liste(
             "Qu'est-ce qui est déjà fait ?",
             [discord.SelectOption(value="aucune", label="Rien encore",
                                   emoji="⬜")]
-            + [discord.SelectOption(value=e, label=f"Jusqu'à : {chaine.NOMS[e]}",
-                                    emoji=chaine.emoji(e))
+            + [discord.SelectOption(
+                value=e, emoji=chaine.emoji(e),
+                label=chaine.NOMS[e] if e == "pages"
+                else f"Tout, jusqu'à : {chaine.NOMS[e]}")
                for e in chaine.TRAVAIL])
-        for champ in (self.serie, self.du, self.au, self.fait):
+        self.ou = _liste(
+            "Où les mettre ?",
+            [discord.SelectOption(
+                value="cours", label="En cours", emoji="🏭", default=en_cours,
+                description="On s'y met : une fiche et un fil par chapitre"),
+             discord.SelectOption(
+                value="avance", label="D'avance", emoji="📦",
+                default=not en_cours,
+                description="Pour plus tard : une simple ligne, sans fiche")])
+        for champ in (self.serie, self.chapitres, self.fait, self.ou):
             self.add_item(champ)
 
     async def on_submit(self, interaction):
-        du = self.du.component.value
         try:
-            stocklib.num(du)
-            au = self.au.component.value.strip() or du
-            stocklib.num(au)
+            segments = stocklib.lire(self.chapitres.component.value)
         except ValueError:
             return await self._refuser(
-                interaction, "Les chapitres s'écrivent en chiffres : `44`, `45.5`.")
+                interaction, "Je n'ai pas compris les chapitres. Par exemple "
+                             "`260`, `260-262`, `260, 261` ou `45.5`, du plus "
+                             "petit au plus grand.")
         fait = self.fait.component.values[0]
-        await self._cog(interaction).faire_avance(
-            interaction, self.serie.component.values[0], du, au,
-            None if fait == "aucune" else fait)
+        await self._cog(interaction).faire_ajout(
+            interaction, self.serie.component.values[0], segments,
+            None if fait == "aucune" else fait,
+            en_cours=self.ou.component.values[0] == "cours")
 
 
 class AvanceRetirer(_Formulaire):

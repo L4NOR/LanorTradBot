@@ -193,10 +193,27 @@ def finir(fiche, etape, par, *, note=None, lien=None) -> list:
     fiche.setdefault("etapes", {})[etape] = {
         "par": par, "le": time.time(), "note": note, "lien": lien}
     nouvelles = recalculer(fiche)
+    _regler_retour(fiche)
+    return nouvelles
+
+
+def avancer(fiche, fait, par) -> list:
+    """Note que tout est fait jusqu'à `fait` compris. Ne recule jamais."""
+    faites = fiche.setdefault("etapes", {})
+    for e in ETAPES[:ETAPES.index(fait) + 1]:
+        if e not in faites:
+            faites[e] = {"par": preneur(fiche, e) or par, "le": time.time(),
+                         "note": None, "lien": None}
+    nouvelles = recalculer(fiche)
+    _regler_retour(fiche)
+    return nouvelles
+
+
+def _regler_retour(fiche):
+    """Un renvoi est réglé quand l'étape qui l'a demandé est passée."""
     retour = fiche.get("retour")
     if retour and (fiche["termine"] or retour.get("de") in fiche["etapes"]):
-        fiche.pop("retour")             # réglé ; il reste dans `retours`
-    return nouvelles
+        fiche.pop("retour")             # il reste dans `retours`
 
 
 def renvoyer(fiche, cible, par, motif, *, de) -> tuple:

@@ -133,6 +133,15 @@ Le bot n'enregistre aucune page : il relit celles du fil quand on demande la
 comparaison. Un dépôt rangé sous la mauvaise étape se corrige au bouton, sous
 l'accusé de réception. Une archive (`.zip`, `.pdf`) n'est pas ouverte.
 
+**Ajouter des chapitres.** Le bouton **➕ Ajouter** est sur tous les onglets de
+`/a_faire`. On donne la série, les chapitres (`260`, `260-262`, `260, 261`), ce
+qui est déjà fait, et où les mettre : *En cours* (une fiche et un fil par
+chapitre, dix à la fois) ou *D'avance*. Un chapitre qui a déjà sa fiche avance
+sur sa fiche.
+
+**Le site fait foi.** Un chapitre en ligne sur le site est sorti : à la synchro
+suivante, sa fiche se ferme et il quitte la réserve, même sans `/release`.
+
 **D'avance.** « Clean fait du 248 au 293 », c'est une ligne dans l'onglet
 *D'avance* de `/a_faire`, pas quarante-six fiches. Quand un de ces chapitres
 s'ouvre avec `/chapitre`, sa fiche démarre à la bonne étape et il quitte la

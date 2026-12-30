@@ -187,8 +187,10 @@ def fiche_vue(guild, fiche, couverture=None) -> ui.LayoutView:
     retour = fiche.get("retour")
     if retour and not termine:
         elements += [ui.TextDisplay(
-            f"🔁 **{chaine.maj(chaine.LE[retour['vers']])} à reprendre** — "
-            f"renvoi {chaine.DU.get(retour['de'], '')}\n"
+            f"🔁 **{chaine.maj(chaine.LE[retour['vers']])}** "
+            + ("— corrigé, à revérifier" if retour["vers"] in faites
+               else f"**à reprendre** — renvoi {chaine.DU.get(retour['de'], '')}")
+            + "\n"
             f"> {couper(retour.get('motif'), 500)}"), ui.Separator()]
 
     en_cours = chaine.ouvertes(fiche)
@@ -217,7 +219,8 @@ def fiche_vue(guild, fiche, couverture=None) -> ui.LayoutView:
     if not sortie:
         if "edit" in faites:            # au Q-check, ou juste après
             boutons.append(bouton("renvoyer", "", cle, "Renvoyer", "🔁"))
-        boutons.append(bouton("autre", "", cle, "⋯ Autre chose"))
+    # Même sortie : fermée par erreur, le staff doit pouvoir la rouvrir.
+    boutons.append(bouton("autre", "", cle, "⋯ Autre chose"))
     if boutons:
         elements += [ui.Separator(), ui.ActionRow(*boutons)]
     return _page(*elements,
@@ -265,7 +268,7 @@ def autres_actions(membre, fiche) -> list:
     if renvoi_par(membre, fiche):
         options.append(("renvoyer:", "🔁", "Renvoyer à une étape déjà faite",
                         "En disant ce qui ne va pas"))
-    if est_equipe(membre):
+    if est_equipe(membre) and not fiche.get("sortie"):
         options += [
             ("date:", "🎯", "Date de sortie visée", "La fixer ou la retirer"),
             ("total:", "✏️", "Nombre de pages du chapitre", "Le corriger")]
@@ -273,7 +276,7 @@ def autres_actions(membre, fiche) -> list:
         options.append(("replacer:", "🔧", "Remettre la fiche à une étape",
                         "Staff : quand la fiche ne dit plus la vérité"))
     ouvreur = ((fiche.get("etapes") or {}).get("pages") or {}).get("par")
-    if staff or ouvreur == membre.id:
+    if staff or (ouvreur == membre.id and not fiche.get("sortie")):
         options.append(("supprimer:", "🗑️", "Supprimer la fiche",
                         "Le chapitre quitte l'atelier"))
     return options
@@ -299,10 +302,12 @@ ONGLETS = (("moi", "Pour moi", "🎒"), ("tout", "Tout l'atelier", "🏭"),
 
 
 def _onglets(actuel) -> ui.ActionRow:
+    """Les trois onglets et « Ajouter », au même endroit partout."""
     return ui.ActionRow(*(
         bouton("onglet", o, "", nom, emoji,
                Style.primary if o == actuel else Style.secondary, o != actuel)
-        for o, nom, emoji in ONGLETS))
+        for o, nom, emoji in ONGLETS),
+        bouton("ajouter", actuel, "", "Ajouter", "➕", Style.success))
 
 
 def taches(fiches, membre) -> tuple:
@@ -399,10 +404,27 @@ def tout_vue(guild, fiches) -> ui.LayoutView:
         coupe += 1
     if coupe:
         lignes.append(f"-# …et {coupe} de plus. `/chapitre` les retrouve.")
-    return _page(ui.TextDisplay("## 🏭 Tout l'atelier"),
-                 ui.TextDisplay("\n".join(lignes)
-                                or "Aucun chapitre en cours. `/chapitre` en ouvre un."),
-                 ui.Separator(), _onglets("tout"))
+    elements = [ui.TextDisplay("## 🏭 Tout l'atelier"),
+                ui.TextDisplay("\n".join(lignes) or "Aucun chapitre en cours. "
+                               "**➕ Ajouter** en ouvre un.")]
+    if fiches:
+        # Un menu tient 25 lignes : au-delà, les numéros restent cliquables.
+        elements.append(ui.ActionRow(ui.Select(
+            custom_id=f"{PREFIXE}:choisir::", placeholder="Voir une fiche…",
+            options=[discord.SelectOption(
+                value=f["cle"], label=chaine.titre(f)[:100],
+                description=_etapes_en_clair(f)[:100])
+                for lot in par_serie.values()
+                for f in sorted(lot, key=_rang)][:25])))
+    return _page(*elements, ui.Separator(), _onglets("tout"))
+
+
+def _etapes_en_clair(fiche) -> str:
+    """« Q-check à faire », « Clean et Trad à faire »."""
+    if fiche.get("termine"):
+        return "Prêt à sortir"
+    return chaine.enumerer(
+        chaine.NOMS[e] for e in chaine.ouvertes(fiche)) + " à faire"
 
 
 def _rang(fiche) -> tuple:
@@ -421,8 +443,6 @@ def avance_vue(stock, membre) -> ui.LayoutView:
             lignes += [stocklib.ligne(p)
                        for p in sorted(plages, key=lambda p: p["de_n"])]
     boutons = []
-    if est_equipe(membre):
-        boutons.append(bouton("avance", "", "", "Ajouter ou corriger", "➕"))
     if est_staff(membre) and lignes:
         boutons.append(bouton("avance-retirer", "", "", "Retirer", "➖"))
     return _page(

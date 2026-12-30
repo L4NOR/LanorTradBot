@@ -31,6 +31,7 @@ précautions :
 Aucun import Discord ici : `python -m bot.stock` vérifie tout hors-ligne.
 """
 import math
+import re
 
 from bot.site import STEP_IDS, STEP_INFO
 
@@ -66,6 +67,43 @@ def label_avant(n: float) -> str:
     """L'étiquette du chapitre qui précède n — 57 → « 56 », 45.5 → « 45 »."""
     precedent = n - 0.5
     return label(precedent if precedent.is_integer() else float(math.ceil(n) - 1))
+
+
+CHAPITRE_MAX = 5000     # au-delà, c'est une faute de frappe
+
+_MORCEAU = re.compile(
+    r"(\d+(?:\.\d+)?)(?:\s*(?:-|–|→|à|a|au)\s*(\d+(?:\.\d+)?))?")
+
+
+def lire(texte) -> list:
+    """« 260 », « 260-262 », « 260, 261 et 262 » → [(260.0, 262.0), …].
+
+    Lève ValueError si un morceau n'est pas un chapitre, ou si la liste ne
+    va pas en montant : « 45,5 » veut dire 45.5, pas « 45 puis 5 ».
+    """
+    segments = []
+    for morceau in re.split(r",|;|\bet\b", str(texte).strip().lower()):
+        trouve = _MORCEAU.fullmatch(morceau.strip())
+        if not trouve:
+            raise ValueError(texte)
+        de = num(trouve[1])
+        a = num(trouve[2]) if trouve[2] else de
+        if a < de or a > CHAPITRE_MAX or (segments and de <= segments[-1][1]):
+            raise ValueError(texte)
+        if segments and de == segments[-1][1] + 1 and de.is_integer():
+            segments[-1] = (segments[-1][0], a)     # 260, 261 : une plage
+        else:
+            segments.append((de, a))
+    return segments
+
+
+def deplier(segments) -> list:
+    """Les étiquettes des chapitres : [(260, 262)] → 260, 261, 262."""
+    tous = []
+    for de, a in segments:
+        tous += [label(de)] if de == a else [
+            label(n) for n in range(math.ceil(de), math.floor(a) + 1)]
+    return tous
 
 
 # ═══════════════════════════════════════════════════════
@@ -123,7 +161,9 @@ def compte(p: dict) -> int:
 
 
 def _vide(p: dict) -> bool:
-    return p["de_n"] > p["a_n"]
+    """Plus un seul chapitre dedans ? Entre 248 et 249 retirés, il ne reste
+    qu'un quart de rien, qui s'afficherait « 249 → 248 »."""
+    return p["de_n"] > p["a_n"] or num(p["de"]) > num(p["a"])
 
 
 def soustraire(p: dict, de_n: float, a_n: float) -> list:
@@ -159,7 +199,8 @@ def _souder(plages: list) -> list:
     58 retiré de 55→60 laisse 55→57 et 59→60, et les ressouder remettrait
     le 58 en stock. On ne fond donc que des bords nets.
     """
-    ordre = sorted(plages, key=lambda p: p["de_n"])
+    ordre = sorted((p for p in plages if not _vide(p)),
+                   key=lambda p: p["de_n"])
     fondues = []
     for p in ordre:
         precedente = fondues[-1] if fondues else None
@@ -296,6 +337,22 @@ if __name__ == "__main__":                          # pragma: no cover
     montre("Un chapitre retiré au milieu (58 de 55→60) :", g)
     assert contient(g, "58") is None, g
     assert [(p["de"], p["a"]) for p in g] == [("55", "57"), ("59", "60")], g
+
+    h = poser([], plage(248, 293, "clean"))
+    for n in (248, 249, 250):
+        h = retirer(h, n, n)
+    montre("248, 249 puis 250 sortis un par un :", h)
+    assert [(p["de"], p["a"]) for p in h] == [("251", "293")], h
+
+    assert deplier(lire("260, 261 et 262")) == deplier(lire("260-262")) \
+        == ["260", "261", "262"]
+    assert lire("45.5") == [(45.5, 45.5)]
+    for faux in ("45,5", "abc", "", "262-260", "1-9999999999"):
+        try:
+            lire(faux)
+        except ValueError:
+            continue
+        raise AssertionError(f"« {faux} » aurait dû être refusé")
 
     print("\nÉtiquettes :", label_apres(46), label_apres(45.5),
           label_avant(57), label_avant(45.5))

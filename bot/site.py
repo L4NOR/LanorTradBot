@@ -194,6 +194,18 @@ class SiteData:
         first = entries[0]
         return first.get("num") if isinstance(first, dict) else None
 
+    def published(self, series_id: str) -> dict:
+        """{numéro: date de mise en ligne ou None} des chapitres d'une série."""
+        series = self.get_series(series_id)
+        entries = self.chapters.get(series["id"]) if series else None
+        online = {}
+        for entry in entries or []:
+            try:
+                online[float(entry["num"])] = entry.get("date")
+            except (TypeError, KeyError, ValueError):
+                continue                        # « Oneshot » et compagnie
+        return online
+
     def cover_url(self, series: dict, width: int = 720) -> str:
         """URL absolue de la couverture, en privilégiant la variante responsive."""
         raw = series.get("cover")
@@ -289,6 +301,7 @@ def expand_chapters(compact: dict) -> dict:
                 "num": str(row[0]),
                 "pages": row[1] if len(row) > 1 else None,
                 "folder": folder,
+                "date": opts.get("d"),
             })
         out[series_id] = entries
     return out

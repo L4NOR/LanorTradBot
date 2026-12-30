@@ -450,6 +450,16 @@ class SiteSync(commands.Cog):
             if not first_run:
                 await self._nudge_stale(guild)
 
+        # En dernier : le chapitre qu'on vient d'annoncer a déjà fermé sa
+        # fiche, avec le lien de l'annonce. Restent ceux arrivés avec lui.
+        atelier = self.bot.get_cog("Atelier")
+        if atelier is not None:
+            try:
+                await atelier.fermer_les_sorties()
+            except Exception:                          # noqa: BLE001
+                # Une fiche récalcitrante ne doit pas arrêter la synchro.
+                log.exception("Fermeture des chapitres sortis")
+
     @sync.before_loop
     async def _before_sync(self):
         await self.bot.wait_until_ready()

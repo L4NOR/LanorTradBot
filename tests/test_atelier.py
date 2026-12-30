@@ -31,6 +31,8 @@ from bot import config  # noqa: E402
 from bot.atelier import chaine, formulaires, image, pages, vues  # noqa: E402
 from bot.atelier import droits  # noqa: E402
 from bot.cogs import atelier as cog_atelier  # noqa: E402
+from bot.cogs import presence  # noqa: E402
+from bot.site import SiteData, expand_chapters  # noqa: E402
 
 CHECKS = []
 
@@ -255,6 +257,7 @@ class Guilde:
         self.me = SimpleNamespace(id=1, bot=True)
         self.membres = {m.id: m for m in membres}
         self.salons, self.fils = {}, {}
+        self.member_count = len(membres)
 
     def salon(self, cle):
         s = Salon(self, cle)
@@ -459,8 +462,19 @@ class Scene:
             get_guild=lambda _: self.guild, get_cog=self._get_cog)
         self.cog = cog_atelier.Atelier(self.bot)
 
+        self.site = None
+
     def _get_cog(self, nom):
+        if nom == "SiteSync" and self.site:
+            return SimpleNamespace(data=self.site)
         return self.cog if nom == "Atelier" else None
+
+    def publier(self, serie, *chapitres):
+        """Met des chapitres en ligne sur un faux site."""
+        self.site = SiteData(
+            series=[{"id": serie, "title": serie}],
+            chapters=expand_chapters({serie: {"c": [
+                [c, 20, {"d": "2026-10-17"}] for c in chapitres]}}))
 
     async def clic(self, qui, custom_id, message=None, valeurs=None):
         i = Interaction(self.bot, self.guild, qui, message, custom_id, valeurs)
@@ -722,9 +736,9 @@ async def tester_a_cote():
 
     # D'avance.
     i = await s.clic(s.chef, "fab:onglet:avance:")
-    i = await s.clic(s.chef, "fab:avance::")
-    i = await s.envoyer(s.chef, i.modal, serie="tougen-anki", du="248", au="293",
-                        fait="clean")
+    i = await s.clic(s.chef, "fab:ajouter:avance:")
+    i = await s.envoyer(s.chef, i.modal, serie="tougen-anki",
+                        chapitres="248-293", fait="clean", ou="avance")
     verifie("d'avance : une plage en une ligne", "248 → 293" in i.dit)
     i = Interaction(s.bot, s.guild, s.chef)
     await s.cog.ouvrir_fiche(i, "tougen-anki", "250", None, note=None, lien=None)
@@ -745,6 +759,137 @@ async def tester_a_cote():
     verifie("… puis supprime", s.cog.fiche_par_cle(cle) is None)
     i = await s.clic(s.chef, f"fab:voir::{cle}", message)
     verifie("un bouton d'une fiche supprimée le dit", "n'existe plus" in i.dit)
+
+
+async def tester_ajout():
+    """➕ Ajouter, depuis n'importe quel onglet."""
+    s = Scene()
+    for onglet in ("moi", "tout", "avance"):
+        i = await s.clic(s.chef, f"fab:onglet:{onglet}:")
+        verifie(f"« Ajouter » est sur l'onglet « {onglet} »",
+                f"fab:ajouter:{onglet}:" in boutons_de(i.vue))
+
+    async def ajouter(qui, chapitres, fait, ou, serie="tougen-anki"):
+        i = await s.clic(qui, "fab:ajouter:tout:")
+        return await s.envoyer(qui, i.modal, serie=serie, chapitres=chapitres,
+                               fait=fait, ou=ou)
+
+    i = await s.clic(s.chef, "fab:ajouter:tout:")
+    ou = i.modal.ou.component.options
+    verifie("depuis « Tout l'atelier », « En cours » est déjà choisi",
+            [o.value for o in ou if o.default] == ["cours"])
+    i = await s.clic(s.chef, "fab:ajouter:avance:")
+    verifie("depuis « D'avance », c'est « D'avance »",
+            [o.value for o in i.modal.ou.component.options if o.default] == ["avance"])
+
+    i = await ajouter(s.chef, "260, 261 et 262", "edit", "cours")
+    fiches = [s.cog.fiche("tougen-anki", c) for c in ("260", "261", "262")]
+    verifie("trois chapitres édités : trois fiches au Q-check",
+            all(f and chaine.ouvertes(f) == ["qcheck"] for f in fiches))
+    verifie("… chacune avec son fil, où le Q-check est prévenu",
+            all("qui prend" in s.guild.fils[f["fil"]].messages[-1].content
+                for f in fiches))
+    verifie("… et la réponse les liste", i.dit.count("<#") == 3)
+    verifie("… sans trois annonces aux lecteurs", not s.public.messages)
+    await ajouter(s.chef, "263", "pages", "cours")
+    verifie("un seul chapitre : les lecteurs sont prévenus",
+            len(s.public.messages) == 1)
+
+    i = await ajouter(s.chef, "263-264", "edit", "avance")
+    f263 = s.cog.fiche("tougen-anki", "263")
+    verifie("déjà une fiche : c'est elle qui avance",
+            chaine.ouvertes(f263) == ["qcheck"] and "Noté sur la fiche" in i.dit)
+    verifie("… et seul le 264 part d'avance",
+            [(p["de"], p["a"]) for p in s.cog.stock("tougen-anki")] == [("264", "264")])
+
+    i = await ajouter(s.chef, "300-340", "pages", "cours")
+    verifie("41 fiches d'un coup : refusé, avec la solution",
+            "D'avance" in i.dit and s.cog.fiche("tougen-anki", "300") is None)
+    i = await ajouter(s.sora, "270", "edit", "cours")
+    verifie("la trad ne déclare pas un edit", "un autre métier" in i.dit)
+    i = await ajouter(s.chef, "262-260", "edit", "cours")
+    verifie("une plage à l'envers : le bot explique", "Je n'ai pas compris" in i.dit)
+    s.publier("Tougen Anki", "256", "255")
+    i = await ajouter(s.chef, "255-257", "edit", "avance")
+    verifie("ce qui est déjà en ligne n'est pas ajouté",
+            "Déjà sur le site" in i.dit
+            and any(p["de"] == "257" for p in s.cog.stock("tougen-anki"))
+            and all(p["de_n"] > 256 for p in s.cog.stock("tougen-anki")))
+
+    i = await s.clic(s.zed, "fab:onglet:tout:")
+    menu = next(x for x in i.vue.walk_children()
+                if isinstance(x, discord.ui.Select))
+    i = await s.clic(s.zed, menu.custom_id, None, [fiches[0]["cle"]])
+    verifie("« Voir une fiche » l'ouvre sans quitter /a_faire",
+            "chapitre 260" in i.dit)
+
+
+async def tester_sorties():
+    """En ligne sur le site = sorti, même sans /release."""
+    s = Scene()
+    for ch in ("254", "255", "256", "257"):
+        i = Interaction(s.bot, s.guild, s.chef)
+        await s.cog.ouvrir_fiche(i, "tougen-anki", ch, 20, note=None, lien=None)
+        if ch != "257":
+            chaine.replacer(s.cog.fiche("tougen-anki", ch), "sortie", 1)
+    s.cog.stock()["tougen-anki"] = [cog_atelier.stocklib.plage("250", "293", "clean")]
+    s.publier("Tougen Anki", "256", "255", "254", "250", "251", "252", "253")
+    await s.cog.fermer_les_sorties()
+    fiches = {c: s.cog.fiche("tougen-anki", c) for c in ("254", "255", "256", "257")}
+    verifie("254, 255 et 256 en ligne : leurs fiches se ferment toutes",
+            all(fiches[c].get("sortie") for c in ("254", "255", "256")))
+    verifie("… à la vraie date de sortie", datetime.date.fromtimestamp(
+        fiches["255"]["sortie"]["le"]).isoformat() == "2026-10-17")
+    verifie("… et leurs fils aussi", s.guild.fils[fiches["255"]["fil"]].archived)
+    verifie("le 257, pas encore en ligne, ne bouge pas",
+            not fiches["257"].get("sortie") and not fiches["257"]["termine"])
+    verifie("ils quittent aussi la réserve",
+            [(p["de"], p["a"]) for p in s.cog.stock("tougen-anki")] == [("257", "293")])
+    i = await s.clic(s.chef, "fab:onglet:tout:")
+    verifie("« Tout l'atelier » ne les montre plus",
+            "[**255**]" not in i.dit and "[**257**]" in i.dit)
+
+    cle = fiches["256"]["cle"]
+    i = await s.clic(s.mika, f"fab:autre::{cle}")
+    verifie("fiche fermée : rien à y faire pour l'équipe", "Rien d'autre" in i.dit)
+    i = await s.clic(s.chef, f"fab:choix::{cle}", None, ["replacer:"])
+    await s.envoyer(s.chef, i.modal, etape="edit")
+    await s.cog.fermer_les_sorties()
+    verifie("fermée par erreur : le staff la rouvre, et elle le reste",
+            chaine.ouvertes(fiches["256"]) == ["edit"]
+            and not s.guild.fils[fiches["256"]["fil"]].archived)
+
+    chaine.replacer(fiches["257"], "sortie", 1)
+    statut = presence.Presence(s.bot)._phrases()
+    verifie("le statut du bot n'annonce plus de « prêt à sortir »",
+            not any("prêt" in p for p in statut))
+
+    i = Interaction(s.bot, s.guild, s.chef)
+    await s.cog.ouvrir_fiche(i, "tougen-anki", "253", 20, note=None, lien=None)
+    await s.cog.fermer_les_sorties()
+    verifie("un chapitre en ligne rouvert exprès reste ouvert",
+            not s.cog.fiche("tougen-anki", "253").get("sortie"))
+
+
+def tester_note():
+    """L'avancement noté une fois au démarrage (`A_NOTER`)."""
+    s = Scene()
+    plage = cog_atelier.stocklib.plage
+    s.cog.stock()["tougen-anki"] = [plage("257", "293", "clean")]
+    fiche = {"cle": "tougen-anki:261", "manga": "tougen-anki", "chapitre": "261",
+             "etapes": {"pages": {"par": 1}}, "salon": 1, "message": None}
+    chaine.recalculer(fiche)
+    s.cog._store["fiches"][fiche["cle"]] = fiche
+    s.cog._noter(cog_atelier.A_NOTER)
+    verifie("260 et 262 : notés édités dans la réserve",
+            [(p["de"], p["a"], p["fait"]) for p in s.cog.stock("tougen-anki")]
+            == [("257", "259", "clean"), ("260", "260", "edit"),
+                ("262", "262", "edit"), ("263", "293", "clean")])
+    verifie("261, qui avait une fiche : au Q-check", chaine.ouvertes(fiche) == ["qcheck"])
+    s.cog._retirer_stock("tougen-anki", 262, 262)
+    s.cog._noter(cog_atelier.A_NOTER)
+    verifie("… une seule fois : le redémarrage suivant n'y revient pas",
+            all(p["de"] != "262" for p in s.cog.stock("tougen-anki")))
 
 
 # ═══════════════════════════════════════════════════════
@@ -828,7 +973,10 @@ def vider_donnees():
 def main():
     tester_logique()
     tester_image()
-    for scenario in (tester_parcours, tester_a_cote, tester_migration):
+    vider_donnees()
+    tester_note()
+    for scenario in (tester_parcours, tester_a_cote, tester_ajout, tester_sorties,
+                     tester_migration):
         vider_donnees()
         asyncio.run(scenario())
     verifie("chaque message respecte les limites de Discord"

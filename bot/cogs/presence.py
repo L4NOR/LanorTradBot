@@ -7,7 +7,6 @@ y affichait toujours `lanortrad.com` ; il y raconte maintenant l'atelier.
 Le statut tourne entre plusieurs phrases, régénérées à chaque passage :
 
     Regarde  l'atelier — 🧽 2 · 💬 1 · ✍️ 1
-    Regarde  🎉 Tougen Anki 58, prêt à sortir
     Regarde  📖 128 lecteurs
     Regarde  lanortrad.com
 
@@ -27,7 +26,7 @@ from discord.ext import commands, tasks
 from bot.incidents import protege
 from bot import site as sitelib
 from bot.config import (
-    GUILD_ID, MANGAS, SITE_URL, PRESENCE_ENABLED, PRESENCE_INTERVALLE,
+    GUILD_ID, SITE_URL, PRESENCE_ENABLED, PRESENCE_INTERVALLE,
 )
 
 log = logging.getLogger("lanortrad.presence")
@@ -36,14 +35,6 @@ REPLI = SITE_URL.replace("https://", "").replace("http://", "")
 
 # Étapes de travail, sans « sortie » qui est un état, pas un chantier.
 ETAPES_TRAVAIL = [e[0] for e in sitelib.STEPS][:-1]
-
-
-def _nom_court(cle_ou_nom: str) -> str:
-    """Nom de série lisible, que l'on parte d'une clé ou d'un nom du site."""
-    info = MANGAS.get(cle_ou_nom)
-    if info:
-        return info["name"]
-    return cle_ou_nom
 
 
 class Presence(commands.Cog):
@@ -65,46 +56,39 @@ class Presence(commands.Cog):
     # De quoi parler
     # ─────────────────────────────────────────────
     def _depuis_fiches(self):
-        """(compteur par étape, chapitres prêts, chapitres en cours) d'après les fiches."""
+        """(compteur par étape, chapitres en cours) d'après les fiches."""
         cog = self.bot.get_cog("Atelier")
         if cog is None:
-            return {}, [], 0
-        compte, prets, nb = {}, [], 0
+            return {}, 0
+        compte, nb = {}, 0
         for fiche in cog._store.get("fiches", {}).values():
-            if fiche.get("sortie"):
-                continue                    # publié : plus rien à en dire
-            if fiche.get("termine"):
-                prets.append(f"{_nom_court(fiche.get('manga'))} "
-                             f"{fiche.get('chapitre')}")
-                continue
+            if fiche.get("sortie") or fiche.get("termine"):
+                continue                    # plus personne n'y travaille
             # Le clean et la trad avancent ensemble : un chapitre peut
             # compter dans deux étapes à la fois.
             nb += 1
             for etape in cog.ouvertes(fiche):
                 if etape in ETAPES_TRAVAIL:
                     compte[etape] = compte.get(etape, 0) + 1
-        return compte, prets, nb
+        return compte, nb
 
     def _depuis_site(self):
         """Même chose, lue sur le site — utile tant qu'aucune fiche n'existe."""
         sync = self.bot.get_cog("SiteSync")
         data = getattr(sync, "data", None)
         if data is None:
-            return {}, [], 0
-        compte, prets = {}, []
+            return {}, 0
+        compte = {}
         for item in data.workshop():
             etape = item.get("step")
-            if etape == "sortie":
-                prets.append(f"{_nom_court(item.get('series'))} "
-                             f"{item.get('chapter')}")
-            elif etape in ETAPES_TRAVAIL:
+            if etape in ETAPES_TRAVAIL:
                 compte[etape] = compte.get(etape, 0) + 1
-        return compte, prets, sum(compte.values())
+        return compte, sum(compte.values())
 
     def _phrases(self) -> list:
-        compte, prets, total = self._depuis_fiches()
-        if not compte and not prets:
-            compte, prets, total = self._depuis_site()
+        compte, total = self._depuis_fiches()
+        if not compte:
+            compte, total = self._depuis_site()
 
         phrases = []
 
@@ -115,9 +99,6 @@ class Presence(commands.Cog):
             phrases.append(f"l'atelier — {detail}")
             phrases.append(
                 f"{total} chapitre{'s' if total > 1 else ''} en fabrication")
-
-        for pret in prets[:2]:
-            phrases.append(f"🎉 {pret}, prêt à sortir")
 
         guild = self.bot.get_guild(GUILD_ID)
         if guild is not None and guild.member_count:

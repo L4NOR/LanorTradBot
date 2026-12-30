@@ -23,6 +23,7 @@ Le détail vit dans `bot/atelier/`. Ici : les commandes, les données
 """
 import asyncio
 import collections
+import datetime
 import io
 import logging
 import os
@@ -47,7 +48,7 @@ from bot.cogs.errors import MESSAGE_INTERNE, _repondre
 from bot.config import (
     ATELIER_CHANNEL, ATELIER_FIL, ATELIER_FIL_ARCHIVE, ATELIER_RALLONGE_JOURS,
     ATELIER_RALLONGE_MAX, ATELIER_RELANCE, CHANNELS, COLOR_SUCCESS,
-    COLOR_WARNING, GUILD_ID, MANGAS, SITE_URL,
+    COLOR_WARNING, GUILD_ID, MANGAS, SERVER_KEY, SITE_URL, manga_url,
 )
 from bot.incidents import signaler
 from bot.storage import JSONStore
@@ -62,6 +63,16 @@ SERIES = [app_commands.Choice(name=f"{m['emoji']} {m['name']}", value=cle)
 
 # Version du fichier de données. 2 = la refonte (une ligne, un bouton).
 VERSION = 2
+
+# Au-delà, autant de fils et de mentions d'un coup noieraient tout le monde.
+AJOUT_MAX = 10
+
+# De l'avancement à noter une seule fois, au prochain démarrage :
+#   nom unique → (série, du, au, dernière étape faite)
+# Une ligne déjà passée ne sert plus à rien et peut être retirée.
+A_NOTER = {
+    "2026-12-30 tougen 260-262": ("tougen-anki", 260, 262, "edit"),
+}
 
 PAS_EQUIPE = ("🔒 C'est réservé à l'équipe. On recrute, d'ailleurs : "
               f"{SITE_URL}/equipe")
@@ -79,6 +90,8 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         # presque simultanés, et c'est un seul dépôt.
         self._depots = collections.defaultdict(asyncio.Lock)
         self._migrer()
+        if SERVER_KEY == "prod":
+            self._noter(A_NOTER)
 
     async def cog_load(self):
         if ATELIER_RELANCE:
@@ -171,6 +184,96 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         self.sauver()
         log.info("Atelier : %d fiche(s) reprises dans le nouveau format",
                  len(fiches))
+
+    def _noter(self, lignes):
+        """Reporte l'avancement demandé, une seule fois par ligne."""
+        notees = self._store.setdefault("notees", [])
+        for nom, (manga, du, au, fait) in lignes.items():
+            if nom in notees:
+                continue
+            par = chaine.titulaire({"manga": manga}, fait)
+            for fiche, _ in self._avancer_fiches(manga, [(du, au)], fait, par):
+                fiche["a_redessiner"] = True
+            self._poser_avance(manga, [(du, au)], fait, par)
+            notees.append(nom)
+            self.sauver()
+            log.info("Atelier : note « %s » reportee", nom)
+
+    def _avancer_fiches(self, manga, segments, fait, par) -> list:
+        """Avance les fiches de ces chapitres. [(fiche, étapes ouvertes)]."""
+        avancees = []
+        for fiche in self.toutes_les_fiches():
+            if fiche.get("manga") != manga or fiche.get("sortie") or not fait:
+                continue
+            try:
+                n = stocklib.num(fiche["chapitre"])
+            except ValueError:
+                continue
+            if any(de <= n <= a for de, a in segments) \
+                    and fait not in fiche["etapes"]:
+                avancees.append((fiche, chaine.avancer(fiche, fait, par)))
+        return avancees
+
+    def _poser_avance(self, manga, segments, fait, par):
+        """Met des chapitres d'avance, sauf ceux qui ont une fiche ou sont sortis."""
+        for de, a in segments:
+            self.stock()[manga] = stocklib.poser(self.stock(manga), stocklib.plage(
+                de, a, fait, le=time.time(), par=par))
+        for fiche in self.toutes_les_fiches():
+            if fiche.get("manga") == manga:
+                self._oter_du_stock(manga, fiche["chapitre"])
+        for n in self._publies(manga):
+            self._oter_du_stock(manga, n)
+        self.sauver()
+
+    def _oter_du_stock(self, manga, chapitre) -> bool:
+        if stocklib.contient(self.stock(manga), chapitre) is None:
+            return False
+        n = stocklib.num(chapitre)
+        self._retirer_stock(manga, n, n)
+        return True
+
+    # ═══════════════════════════════════════════════
+    # Le site fait foi : en ligne, c'est sorti
+    # ═══════════════════════════════════════════════
+
+    def _publies(self, manga) -> dict:
+        """{numéro: date} des chapitres de la série déjà en ligne."""
+        data = getattr(self.bot.get_cog("SiteSync"), "data", None)
+        return data.published(MANGAS[manga]["name"]) if data else {}
+
+    def _est_publie(self, manga, chapitre) -> bool:
+        try:
+            return stocklib.num(chapitre) in self._publies(manga)
+        except ValueError:
+            return False
+
+    async def fermer_les_sorties(self):
+        """Ferme les fiches des chapitres en ligne. Appelé à chaque synchro.
+
+        `/release` ne suffit pas : un chapitre peut être mis directement sur
+        le site, ou arriver avec deux autres le même jour.
+        """
+        guild = self.bot.get_guild(GUILD_ID)
+        if guild is None:
+            return
+        for manga in MANGAS:
+            publies = self._publies(manga)
+            if any([self._oter_du_stock(manga, n) for n in publies]):
+                self.sauver()
+            for fiche in self.toutes_les_fiches():
+                if fiche.get("manga") != manga or fiche.get("sortie") \
+                        or fiche.get("reprise") \
+                        or not self._est_publie(manga, fiche["chapitre"]):
+                    continue
+                date = publies[stocklib.num(fiche["chapitre"])]
+                try:
+                    le = datetime.datetime.fromisoformat(date).timestamp()
+                except (TypeError, ValueError):
+                    le = None
+                await self.cloturer(guild, manga, fiche["chapitre"],
+                                    url=manga_url(manga), le=le)
+                await asyncio.sleep(1)                  # sans brusquer Discord
 
     async def _au_demarrage(self):
         """Redessine ce qui doit l'être et confie les étapes sans personne."""
@@ -348,8 +451,9 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         if action == "onglet":
             return await interaction.response.edit_message(
                 view=self._onglet(guild, membre, arg))
-        if action == "avance":
-            return await interaction.response.send_modal(formulaires.Avance())
+        if action in ("ajouter", "avance"):
+            return await interaction.response.send_modal(formulaires.Ajouter(
+                en_cours=action == "ajouter" and arg != "avance"))
         if action == "avance-retirer":
             if not est_staff(membre):
                 return await self._dire(interaction, "🔒 C'est réservé au staff.")
@@ -358,10 +462,16 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         if action == "site":
             return await self._envoyer_au_site(interaction, membre)
 
+        if action == "choisir":         # le menu de « Tout l'atelier »
+            cle = interaction.data["values"][0]
         fiche = self.fiche_par_cle(cle)
         if fiche is None:
             return await self._dire(interaction, "❌ Cette fiche n'existe plus.")
 
+        if action == "choisir":
+            return await interaction.response.send_message(
+                view=self._vue(guild, fiche), ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none())
         if action == "choix":           # le menu « ⋯ » : la valeur dit quoi
             action, _, arg = interaction.data["values"][0].partition(":")
 
@@ -608,7 +718,10 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         guild, membre = self._membre(interaction)
         if not est_staff(membre):
             return await self._dire(interaction, "🔒 C'est réservé au staff.")
+        rouverte = bool(fiche.get("sortie"))
         chaine.replacer(fiche, etape, membre.id)
+        if self._est_publie(fiche["manga"], fiche["chapitre"]):
+            fiche["reprise"] = True     # sinon la synchro la refermerait
         self._confier(guild, fiche)
         log.info("Atelier : %s remis a %s par %s", fiche["cle"], etape, membre)
         await self.fiche_modifiee(
@@ -616,6 +729,12 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                 "prêt à sortir." if fiche["termine"] else "à faire, "
                 + chaine.enumerer(chaine.LE[e] for e in chaine.ouvertes(fiche))
                 + "."))
+        fil = await self.fil(guild, fiche) if rouverte else None
+        if fil is not None:
+            try:
+                await fil.edit(archived=False, locked=False)
+            except discord.HTTPException as e:
+                log.info("Fil de %s non rouvert : %s", fiche["cle"], e)
 
     async def _supprimer(self, interaction, guild, membre, fiche, *, confirme):
         ouvreur = ((fiche.get("etapes") or {}).get("pages") or {}).get("par")
@@ -915,7 +1034,25 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                 interaction, "❌ Je ne trouve pas le salon de l'atelier. Il "
                              "s'appelle `pages-raws` d'habitude.")
         await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            fiche = await self._creer_fiche(guild, membre, salon, manga, chapitre,
+                                            total, note=note, lien=lien)
+        except discord.HTTPException as e:
+            return await self._dire(interaction, self._refus_salon(salon, e))
+        ou = f"<#{fiche['fil']}>" if fiche.get("fil") else fiche["url"]
+        await self._dire(interaction, f"✅ **{chaine.titre(fiche)}** est ouvert. "
+                                      f"Glisse les pages ici : {ou}")
+        await self._prevenir(guild, fiche, chaine.ouvertes(fiche))
+        await self.suivi_public(guild, fiche)
 
+    @staticmethod
+    def _refus_salon(salon, erreur) -> str:
+        return (f"❌ Je n'ai pas pu écrire dans {salon.mention} (`{erreur}`). "
+                "`/perms_salons` règle les droits.")
+
+    async def _creer_fiche(self, guild, membre, salon, manga, chapitre, total=None,
+                           *, note=None, lien=None, fait=None):
+        """Poste la fiche et ouvre son fil. Lève discord.HTTPException."""
         maintenant = time.time()
         fiche = {
             "cle": chaine.cle_de(manga, chapitre), "manga": manga,
@@ -932,33 +1069,23 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                     "par": avance.get("par") or membre.id, "stock": True,
                     "le": avance.get("le") or maintenant,
                     "note": None, "lien": None}
-        chaine.recalculer(fiche)
+        chaine.avancer(fiche, fait or "pages", membre.id)
+        if self._est_publie(manga, chapitre):
+            fiche["reprise"] = True     # refait exprès : la synchro n'y touche pas
 
-        try:
-            message = await salon.send(
-                view=self._vue(guild, fiche),
-                allowed_mentions=discord.AllowedMentions.none())
-        except discord.HTTPException as e:
-            return await self._dire(
-                interaction, f"❌ Je n'ai pas pu écrire dans {salon.mention} "
-                             f"(`{e}`). `/perms_salons` règle les droits.")
+        message = await salon.send(view=self._vue(guild, fiche),
+                                   allowed_mentions=discord.AllowedMentions.none())
         fiche.update(message=message.id, url=message.jump_url)
         self._store.setdefault("fiches", {})[fiche["cle"]] = fiche
         self._store.setdefault("messages", {})[str(message.id)] = fiche["cle"]
-        if avance is not None:
-            n = stocklib.num(chapitre)
-            self._retirer_stock(manga, n, n)
+        self._oter_du_stock(manga, chapitre)
         self._confier(guild, fiche)
         self.sauver()
         log.info("Atelier : %s ouvert par %s", fiche["cle"], membre)
 
         await self._ouvrir_fil(message, fiche)
         await self.reecrire(guild, fiche)
-        ou = f"<#{fiche['fil']}>" if fiche.get("fil") else fiche["url"]
-        await self._dire(interaction, f"✅ **{chaine.titre(fiche)}** est ouvert. "
-                                      f"Glisse les pages ici : {ou}")
-        await self._prevenir(guild, fiche, chaine.ouvertes(fiche))
-        await self.suivi_public(guild, fiche)
+        return fiche
 
     async def _ouvrir_fil(self, message, fiche):
         if not ATELIER_FIL:
@@ -980,22 +1107,20 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
         except discord.HTTPException as e:
             log.warning("Fil de %s non cree : %s", fiche["cle"], e)
 
-    async def cloturer(self, guild, manga, chapitre, *, url=None, par=None):
-        """Le chapitre vient de sortir (`/release`) : la fiche se ferme."""
-        if stocklib.contient(self.stock(manga), chapitre) is not None:
-            n = stocklib.num(chapitre)
-            self._retirer_stock(manga, n, n)
+    async def cloturer(self, guild, manga, chapitre, *, url=None, par=None, le=None):
+        """Le chapitre est sorti (`/release`, ou vu sur le site) : on ferme."""
+        if self._oter_du_stock(manga, chapitre):
             self.sauver()
 
         fiche = self.fiche(manga, chapitre)
         if fiche is None or fiche.get("sortie"):
             return None
-        maintenant = time.time()
+        le = le or time.time()
         fiche.setdefault("etapes", {})[chaine.DERNIERE] = {
-            "par": par, "le": maintenant, "note": None, "lien": url}
+            "par": par, "le": le, "note": None, "lien": url}
         # Sorti, même si la fiche n'était pas allée au bout : plus personne
         # n'est dessus et plus rien ne relance.
-        fiche.update(sortie={"le": maintenant, "url": url, "par": par},
+        fiche.update(sortie={"le": le, "url": url, "par": par},
                      etape=chaine.DERNIERE, termine=True, postes={})
         fiche.pop("retour", None)
         self.sauver()
@@ -1039,19 +1164,82 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
             view=self._onglet(interaction.guild, interaction.user, "moi"),
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
-    async def faire_avance(self, interaction, manga, du, au, fait):
+    async def faire_ajout(self, interaction, manga, segments, fait, *, en_cours):
+        """➕ Ajouter : des fiches tout de suite, ou une ligne d'avance."""
         guild, membre = self._membre(interaction)
         if not peut(membre, fait or "pages"):
             return await self._dire(
                 interaction, f"🔒 {chaine.maj(chaine.LE[fait or 'pages'])}, "
                              "c'est un autre métier.")
-        plage = stocklib.plage(du, au, fait, le=time.time(), par=membre.id)
-        self.stock()[manga] = stocklib.poser(self.stock(manga), plage)
+        chapitres = stocklib.deplier(segments)
+        if en_cours and len(chapitres) > AJOUT_MAX:
+            return await self._dire(
+                interaction, f"⚠️ {len(chapitres)} fiches d'un coup, ça fait "
+                             f"{len(chapitres)} fils. {AJOUT_MAX} au maximum : "
+                             "mets le reste **D'avance**.")
+        salon = self._salon(guild)
+        if en_cours and salon is None:
+            return await self._dire(
+                interaction, "❌ Je ne trouve pas le salon de l'atelier. Il "
+                             "s'appelle `pages-raws` d'habitude.")
+        await interaction.response.defer()
+
+        # Un chapitre qui a déjà sa fiche avance sur sa fiche, dans tous les cas.
+        avancees = self._avancer_fiches(manga, segments, fait, membre.id)
+        sortis = [c for c in chapitres if self._est_publie(manga, c)]
+        ouvertes, deja, erreur = [], [], None
+        if en_cours:
+            for c in chapitres:
+                fiche = self.fiche(manga, c)
+                if c in sortis or (fiche or {}).get("sortie"):
+                    continue
+                if fiche is not None:
+                    if all(fiche is not f for f, _ in avancees):
+                        deja.append(c)
+                    continue
+                try:
+                    ouvertes.append(await self._creer_fiche(
+                        guild, membre, salon, manga, c, fait=fait))
+                except discord.HTTPException as e:
+                    erreur = self._refus_salon(salon, e)
+                    break
+        else:
+            self._poser_avance(manga, segments, fait, membre.id)
         self.sauver()
-        log.info("Atelier : d'avance %s %s→%s (%s) par %s", manga, plage["de"],
-                 plage["a"], fait or "rien", membre)
-        await interaction.response.edit_message(
-            view=vues.avance_vue(self.stock(), membre))
+        log.info("Atelier : %s ajoute %s %s (%s, %s)", membre, manga,
+                 ", ".join(chapitres[:12]), fait or "rien",
+                 "en cours" if en_cours else "d'avance")
+
+        await interaction.edit_original_response(
+            view=self._onglet(guild, membre, "tout" if en_cours else "avance"))
+        fiches = [f for f, _ in avancees]
+        poses = [] if en_cours else [
+            c for c in chapitres if self.fiche(manga, c) is None and c not in sortis]
+        lignes = [
+            (ouvertes and "✅ Ouvert : " + ", ".join(
+                f"<#{f['fil']}>" if f.get("fil") else f["url"] for f in ouvertes)),
+            (poses and "📦 D'avance : " + _abreger(poses)),
+            (fiches and f"✅ Noté sur la fiche, {chaine.LE[fait or 'pages']} compris : "
+             + _abreger([f["chapitre"] for f in fiches])),
+            (deja and "ℹ️ Déjà en cours : " + _abreger(deja)),
+            (sortis and "🚀 Déjà sur le site, donc pas ajouté : " + _abreger(sortis)),
+            erreur]
+        await self._dire(interaction, f"**{chaine.nom_serie(manga)}**\n" + "\n".join(
+            ligne for ligne in lignes if ligne)[:1800])
+
+        for fiche, nouvelles in avancees:
+            self._confier(guild, fiche)
+            await self.reecrire(guild, fiche)
+            await self._prevenir(guild, fiche, nouvelles)
+        for fiche in ouvertes:
+            await self._prevenir(guild, fiche, chaine.ouvertes(fiche))
+            if len(ouvertes) == 1:
+                await self.suivi_public(guild, fiche)
+            else:
+                # Plusieurs d'un coup, c'est du rangement : les lecteurs
+                # seront prévenus à la prochaine étape, pas dix fois ici.
+                fiche["annonces"] = suivilib.visibles(fiche)
+        self.sauver()
 
     async def faire_avance_retirer(self, interaction, manga, du, au):
         _, membre = self._membre(interaction)
@@ -1107,7 +1295,8 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
             return await self._dire(interaction, "❌ Un numéro, tout simplement.")
         await interaction.response.send_modal(formulaires.Ouvrir(
             serie.value, numero,
-            stocklib.contient(self.stock(serie.value), numero)))
+            stocklib.contient(self.stock(serie.value), numero),
+            publie=self._est_publie(serie.value, numero)))
 
     @chapitre.autocomplete("numero")
     async def _ac_chapitre(self, interaction: discord.Interaction, saisie: str):
@@ -1194,6 +1383,13 @@ class Atelier(Suivi, Relances, Comparaison, Pont, commands.Cog):
                                   couleur=COLOR_WARNING), ephemeral=True)
         log.info("Atelier : atelier.js envoye par %s", membre)
         await self._dire(interaction, f"🚀 C'est envoyé. [Voir le commit]({url})")
+
+
+def _abreger(chapitres) -> str:
+    """« 260, 261 et 262 », « 57, 58, 59… 93 (37 chapitres) »."""
+    if len(chapitres) <= 6:
+        return chaine.enumerer(chapitres)
+    return f"{', '.join(chapitres[:3])}… {chapitres[-1]} ({len(chapitres)} chapitres)"
 
 
 def _rangee(boutons):
